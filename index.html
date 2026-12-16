@@ -290,7 +290,7 @@
     });
 
     // ==========================
-    // バーコードスキャナー制御
+    // バーコードスキャナー制御（高精細・オートフォーカス対応版）
     // ==========================
     scanBarcodeBtn.onclick = async () => {
       if (isScanning) return;
@@ -298,37 +298,75 @@
       setIsbnMessage('カメラを起動しています...', 'info');
 
       try {
-        html5QrCode = new Html5Qrcode("barcode-reader");
+        html5QrCode = new Html5Qrcode("barcode-reader", {
+          // ブラウザ標準の高速バーコード認識エンジン（Chrome/Safari等）を優先使用
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true
+          },
+          verbose: false
+        });
+
         await html5QrCode.start(
           { facingMode: "environment" },
           {
-            fps: 10,
-            qrbox: { width: 260, height: 120 },
+            fps: 15,
+            // 画面サイズに合わせて横長の読み取り枠を動的に確保
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+              const width = Math.floor(viewfinderWidth * 0.85);
+              const height = Math.floor(Math.min(viewfinderHeight * 0.45, 160));
+              return { width, height };
+            },
+            // 高解像度＆連続オートフォーカスを要求してバーコードの線を鮮明にする
+            videoConstraints: {
+              facingMode: "environment",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              focusMode: { ideal: "continuous" }
+            },
             formatsToSupport: [
               Html5QrcodeSupportedFormats.EAN_13,
               Html5QrcodeSupportedFormats.EAN_8
             ]
           },
           async (decodedText) => {
-            // 日本の書籍裏表紙の上段ISBN（978または979始まり）のみ採用し、下段の価格コード(192...)を無視する
             const clean = normalizeIsbn(decodedText);
+            // 978 または 979 から始まる13桁のISBNを検知したら確定
             if (clean.length === 13 && (clean.startsWith('978') || clean.startsWith('979'))) {
               await stopBarcodeScanner();
               await lookupBookByIsbn(clean);
+            } else {
+              // 下段の価格バーコード(192...)等を拾った場合は画面に状況を表示して継続
+              setIsbnMessage(`読み取り中（別コード検知: ${clean}）... 上段の978バーコードを映してください`, 'info');
             }
           },
           () => {
-            // スキャン中のフレーム単位の未検出エラーは無視
+            // スキャン中のフレーム単位の未検出は無視
           }
         );
+
         isScanning = true;
-        setIsbnMessage('バーコードをカメラに映してください。', 'info');
+        setIsbnMessage('裏表紙の上段バーコード（978...）を少し離して映してください。', 'info');
       } catch (err) {
         console.error(err);
         scannerWrapper.classList.add('hidden');
-        setIsbnMessage('カメラを起動できませんでした。ブラウザのカメラ許可を確認してください。', 'error');
+        setIsbnMessage(`カメラ起動エラー: ${err.message || err}`, 'error');
       }
     };
+
+    stopScanBtn.onclick = () => stopBarcodeScanner();
+
+    async function stopBarcodeScanner() {
+      if (html5QrCode && isScanning) {
+        try {
+          await html5QrCode.stop();
+          html5QrCode.clear();
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      isScanning = false;
+      scannerWrapper.classList.add('hidden');
+    }
 
     stopScanBtn.onclick = () => stopBarcodeScanner();
 
