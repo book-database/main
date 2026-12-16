@@ -37,9 +37,10 @@ GitHub Pages（Organization）と Google Drive API のみで構成された、�
 
 ```text
 .
-├── index.html     # アプリ本体（v1.2.4）
+├── index.html     # 画面構造のみ（v1.2.6）
 ├── style.css      # スタイルシート
-├── config.json    # ★新規作成（CLIENT_IDをここに1回だけ記述）
+├── app.js         # ★新規作成（アプリロジック一式）
+├── config.json    # Google OAuth クライアントID設定
 └── README.md
 
 - **フロントエンド**: HTML5 / CSS3 / Vanilla JavaScript
