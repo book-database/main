@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Bookshelf - 蔵書・読書管理</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>📚 My Bookshelf</h1>
+      <div id="auth-area">
+        <button id="login-btn">Googleでログイン</button>
+        <div id="user-info" class="hidden">
+          <span id="user-name" class="user-name"></span>
+          <button id="logout-btn" class="secondary">ログアウト</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ログイン前画面 -->
+    <div id="guest-view" class="card guest-card">
+      <h2>あなた専用のクラウド本棚</h2>
+      <p>Googleアカウントでログインして、蔵書や読書メモを管理しましょう。</p>
+    </div>
+
+    <!-- ログイン後メイン画面 -->
+    <main id="app-view" class="hidden">
+      <!-- 登録フォーム -->
+      <section class="card">
+        <h3>新しい本を登録</h3>
+        <form id="book-form">
+          <div class="form-grid">
+            <input type="text" id="title" placeholder="書籍タイトル *" required>
+            <input type="text" id="author" placeholder="著者名">
+            <select id="status">
+              <option value="unread">未読（積読）</option>
+              <option value="reading">読書中</option>
+              <option value="done">読了</option>
+            </select>
+            <select id="rating">
+              <option value="0">評価なし</option>
+              <option value="5">★★★★★ (5)</option>
+              <option value="4">★★★★☆ (4)</option>
+              <option value="3">★★★☆☆ (3)</option>
+              <option value="2">★★☆☆☆ (2)</option>
+              <option value="1">★☆☆☆☆ (1)</option>
+            </select>
+          </div>
+          <textarea id="memo" rows="2" placeholder="感想・メモ・保管場所など"></textarea>
+          <button type="submit">本棚に追加</button>
+        </form>
+      </section>
+
+      <!-- フィルター＆検索 -->
+      <div class="filter-bar">
+        <input type="text" id="search-input" placeholder="タイトル・著者で検索...">
+        <select id="filter-status" class="filter-select">
+          <option value="all">すべて表示</option>
+          <option value="unread">未読</option>
+          <option value="reading">読書中</option>
+          <option value="done">読了</option>
+        </select>
+      </div>
+
+      <!-- 書籍一覧 -->
+      <div id="book-list" class="book-list"></div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // ★ここに自分のFirebaseプロジェクトのConfigを貼り付ける
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const provider = new GoogleAuthProvider();
+
+    let currentUser = null;
+    let unsubscribeBooks = null;
+    let allBooks = [];
+
+    // DOM要素
+    const loginBtn = document.getElementById('login-btn');
+    const logoutBtn = document.getElementById('logout-btn');
+    const guestView = document.getElementById('guest-view');
+    const appView = document.getElementById('app-view');
+    const bookForm = document.getElementById('book-form');
+    const bookList = document.getElementById('book-list');
+    const searchInput = document.getElementById('search-input');
+    const filterStatus = document.getElementById('filter-status');
+
+    // 認証処理
+    loginBtn.onclick = () => signInWithPopup(auth, provider);
+    logoutBtn.onclick = () => signOut(auth);
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      if (user) {
+        loginBtn.classList.add('hidden');
+        document.getElementById('user-info').classList.remove('hidden');
+        document.getElementById('user-name').textContent = user.displayName;
+        guestView.classList.add('hidden');
+        appView.classList.remove('hidden');
+        subscribeToBooks(user.uid);
+      } else {
+        loginBtn.classList.remove('hidden');
+        document.getElementById('user-info').classList.add('hidden');
+        guestView.classList.remove('hidden');
+        appView.classList.add('hidden');
+        if (unsubscribeBooks) unsubscribeBooks();
+        bookList.innerHTML = '';
+      }
+    });
+
+    // Firestoreからリアルタイム取得
+    function subscribeToBooks(uid) {
+      const q = query(collection(db, `users/${uid}/books`), orderBy("createdAt", "desc"));
+      unsubscribeBooks = onSnapshot(q, (snapshot) => {
+        allBooks = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        renderBooks();
+      });
+    }
+
+    // 書籍の追加
+    bookForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!currentUser) return;
+
+      await addDoc(collection(db, `users/${currentUser.uid}/books`), {
+        title: document.getElementById('title').value,
+        author: document.getElementById('author').value,
+        status: document.getElementById('status').value,
+        rating: Number(document.getElementById('rating').value),
+        memo: document.getElementById('memo').value,
+        createdAt: serverTimestamp()
+      });
+      bookForm.reset();
+    };
+
+    // ステータス変更・削除のグローバル関数
+    window.changeStatus = async (bookId, newStatus) => {
+      await updateDoc(doc(db, `users/${currentUser.uid}/books`, bookId), { status: newStatus });
+    };
+
+    window.deleteBook = async (bookId) => {
+      if (confirm('この本を削除しますか？')) {
+        await deleteDoc(doc(db, `users/${currentUser.uid}/books`, bookId));
+      }
+    };
+
+    // 描画処理
+    function renderBooks() {
+      const keyword = searchInput.value.toLowerCase();
+      const statusFilter = filterStatus.value;
+
+      const filtered = allBooks.filter(b => {
+        const matchText = b.title.toLowerCase().includes(keyword) || (b.author && b.author.toLowerCase().includes(keyword));
+        const matchStatus = statusFilter === 'all' || b.status === statusFilter;
+        return matchText && matchStatus;
+      });
+
+      const statusLabels = { unread: '未読', reading: '読書中', done: '読了' };
+      
+      bookList.innerHTML = filtered.map(book => `
+        <div class="book-item">
+          <div class="book-info">
+            <span class="badge status-${book.status}">${statusLabels[book.status]}</span>
+            <strong class="book-title">${escapeHtml(book.title)}</strong>
+            <div class="book-meta">
+              著者: ${escapeHtml(book.author || '不明')} ${book.rating > 0 ? ' | ' + '★'.repeat(book.rating) : ''}
+            </div>
+            ${book.memo ? `<p class="book-memo">${escapeHtml(book.memo)}</p>` : ''}
+          </div>
+          <div class="book-actions">
+            <select onchange="changeStatus('${book.id}', this.value)" class="status-select">
+              <option value="unread" ${book.status === 'unread' ? 'selected' : ''}>未読</option>
+              <option value="reading" ${book.status === 'reading' ? 'selected' : ''}>読書中</option>
+              <option value="done" ${book.status === 'done' ? 'selected' : ''}>読了</option>
+            </select>
+            <button class="danger" onclick="deleteBook('${book.id}')">削除</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // XSS対策
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[m]));
+    }
+
+    searchInput.oninput = renderBooks;
+    filterStatus.onchange = renderBooks;
+  </script>
+</body>
+</html>
