@@ -16,6 +16,7 @@ let activeMediaTag = '#書籍';
 let currentPage = 1;
 
 // DOM要素
+const appLogo = document.getElementById('app-logo');
 const loginBtn = document.getElementById('login-btn');
 const reloadBtn = document.getElementById('reload-btn');
 const logoutBtn = document.getElementById('logout-btn');
@@ -84,7 +85,6 @@ async function initApp() {
     const rawText = await res.text();
     let config;
     try {
-      // BOM（見えない先頭文字）が付いていた場合も除去してパース
       config = JSON.parse(rawText.replace(/^\uFEFF/, '').trim());
     } catch (e) {
       throw new Error('config.json のJSON書式エラーです。ダブルクォーテーションやカンマを確認してください。');
@@ -127,13 +127,28 @@ if (document.readyState === 'loading') {
   initApp();
 }
 
+// ロゴクリックでページ全体をリロード
+appLogo.onclick = () => {
+  location.reload();
+};
+
+// 「再読込」クリックで一覧データを再取得（未ログイン時はページリロード）
+reloadBtn.onclick = async () => {
+  if (!accessToken) {
+    location.reload();
+    return;
+  }
+  reloadBtn.disabled = true;
+  try {
+    await loadBooksFromDrive();
+  } finally {
+    reloadBtn.disabled = false;
+  }
+};
+
 loginBtn.onclick = () => {
   if (!tokenClient) return;
   tokenClient.requestAccessToken({ prompt: '' });
-};
-
-reloadBtn.onclick = () => {
-  location.reload();
 };
 
 logoutBtn.onclick = async () => {
@@ -451,14 +466,16 @@ async function loadBooksFromDrive() {
   try {
     const query = encodeURIComponent(`name = '${DATA_FILE_NAME}' and 'appDataFolder' in parents and trashed = false`);
     const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name)`, {
-      headers: { Authorization: `Bearer ${accessToken}` }
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store'
     });
     const searchData = await searchRes.json();
 
     if (searchData.files && searchData.files.length > 0) {
       driveFileId = searchData.files[0].id;
       const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
-        headers: { Authorization: `Bearer ${accessToken}` }
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store'
       });
       allBooks = await fileRes.json();
     } else {

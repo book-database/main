@@ -479,3 +479,13 @@ textarea {
 .hidden {
   display: none !important;
 }
+
+.app-logo {
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.2s;
+}
+
+.app-logo:hover {
+  opacity: 0.75;
+}
