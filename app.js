@@ -1,3 +1,5 @@
+window.__APP_LOADED__ = true;
+
 const SCOPES = 'https://www.googleapis.com/auth/drive.appdata';
 const DATA_FILE_NAME = 'my_bookshelf_data.json';
 const ITEMS_PER_PAGE = 50;
@@ -20,6 +22,7 @@ const logoutBtn = document.getElementById('logout-btn');
 const userInfo = document.getElementById('user-info');
 const syncStatus = document.getElementById('sync-status');
 const guestView = document.getElementById('guest-view');
+const bootStatus = document.getElementById('boot-status');
 const appView = document.getElementById('app-view');
 const bookForm = document.getElementById('book-form');
 const bookList = document.getElementById('book-list');
@@ -39,6 +42,13 @@ const scannerWrapper = document.getElementById('scanner-wrapper');
 const isbnMessage = document.getElementById('isbn-message');
 const tagsInput = document.getElementById('tags');
 
+function setBootMessage(msg, isError = false) {
+  if (!bootStatus) return;
+  bootStatus.textContent = msg;
+  bootStatus.style.color = isError ? '#ef4444' : '#64748b';
+  bootStatus.style.fontWeight = isError ? 'bold' : 'normal';
+}
+
 // Google Identity Services (gsi/client) の読み込み完了を待つヘルパー
 function waitForGoogleGsi(timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
@@ -52,7 +62,7 @@ function waitForGoogleGsi(timeoutMs = 10000) {
         resolve();
       } else if (Date.now() - start > timeoutMs) {
         clearInterval(timer);
-        reject(new Error('Google認証ライブラリの読み込みがタイムアウトしました（ネットワーク接続や広告ブロッカーを確認してください）'));
+        reject(new Error('Google認証ライブラリの読み込みがタイムアウトしました（広告ブロッカーやネットワークを確認してください）'));
       }
     }, 100);
   });
@@ -65,26 +75,31 @@ async function initApp() {
       throw new Error('ローカルファイル(file://)からは動作しません。GitHub PagesのURL(https://...)から開いてください。');
     }
 
-    const res = await fetch('./config.json', { cache: 'no-store' });
+    setBootMessage('config.json を読み込んでいます...');
+    const res = await fetch(`./config.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) {
-      throw new Error(`config.json が見つかりません (HTTP ${res.status})。index.html と同じフォルダに配置されているか確認してください。`);
+      throw new Error(`config.json が見つかりません (HTTP ${res.status})。index.html と同じ階層にあるか確認してください。`);
     }
 
+    const rawText = await res.text();
     let config;
     try {
-      config = await res.json();
+      // BOM（見えない先頭文字）が付いていた場合も除去してパース
+      config = JSON.parse(rawText.replace(/^\uFEFF/, '').trim());
     } catch (e) {
-      throw new Error('config.json のJSON書式が正しくありません（カンマやクォーテーションを確認してください）。');
+      throw new Error('config.json のJSON書式エラーです。ダブルクォーテーションやカンマを確認してください。');
     }
 
-    if (!config.CLIENT_ID || config.CLIENT_ID.startsWith('YOUR_')) {
-      throw new Error('config.json に有効な CLIENT_ID が設定されていません。');
+    const clientId = (config.CLIENT_ID || '').trim();
+    if (!clientId || clientId.startsWith('YOUR_')) {
+      throw new Error('config.json の CLIENT_ID が未設定（初期値のまま）です。');
     }
 
+    setBootMessage('Google認証サービスを準備しています...');
     await waitForGoogleGsi();
 
     tokenClient = google.accounts.oauth2.initTokenClient({
-      client_id: config.CLIENT_ID,
+      client_id: clientId,
       scope: SCOPES,
       callback: async (tokenResponse) => {
         if (tokenResponse.error) {
@@ -98,15 +113,11 @@ async function initApp() {
 
     loginBtn.textContent = 'Googleでログイン';
     loginBtn.disabled = false;
+    setBootMessage('準備完了（右上のボタンからログインできます）');
   } catch (err) {
     console.error(err);
     loginBtn.textContent = '設定エラー';
-    const errBox = document.createElement('p');
-    errBox.style.color = '#ef4444';
-    errBox.style.fontWeight = 'bold';
-    errBox.style.marginTop = '16px';
-    errBox.textContent = `⚠️ ${err.message}`;
-    guestView.appendChild(errBox);
+    setBootMessage(`⚠️ ${err.message}`, true);
   }
 }
 
@@ -544,7 +555,7 @@ bookForm.onsubmit = async (e) => {
   }
 };
 
-// タグクリック時の動作（#書籍 / #CD ならタブ切り替え、それ以外は検索窓へセット）
+// タグクリック時の動作
 window.filterByTag = (tag) => {
   if (tag === '#書籍' || tag === '#CD') {
     setActiveMediaTag(tag);
