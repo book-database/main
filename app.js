@@ -39,23 +39,56 @@ const scannerWrapper = document.getElementById('scanner-wrapper');
 const isbnMessage = document.getElementById('isbn-message');
 const tagsInput = document.getElementById('tags');
 
+// Google Identity Services (gsi/client) の読み込み完了を待つヘルパー
+function waitForGoogleGsi(timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+      return resolve();
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+        clearInterval(timer);
+        resolve();
+      } else if (Date.now() - start > timeoutMs) {
+        clearInterval(timer);
+        reject(new Error('Google認証ライブラリの読み込みがタイムアウトしました（ネットワーク接続や広告ブロッカーを確認してください）'));
+      }
+    }, 100);
+  });
+}
+
 // config.json の読み込みと Google認証クライアントの初期化
-window.onload = async () => {
+async function initApp() {
   try {
+    if (location.protocol === 'file:') {
+      throw new Error('ローカルファイル(file://)からは動作しません。GitHub PagesのURL(https://...)から開いてください。');
+    }
+
     const res = await fetch('./config.json', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`config.json の読み込みに失敗 (${res.status})`);
-    const config = await res.json();
+    if (!res.ok) {
+      throw new Error(`config.json が見つかりません (HTTP ${res.status})。index.html と同じフォルダに配置されているか確認してください。`);
+    }
+
+    let config;
+    try {
+      config = await res.json();
+    } catch (e) {
+      throw new Error('config.json のJSON書式が正しくありません（カンマやクォーテーションを確認してください）。');
+    }
 
     if (!config.CLIENT_ID || config.CLIENT_ID.startsWith('YOUR_')) {
-      throw new Error('config.json に有効な CLIENT_ID が設定されていません');
+      throw new Error('config.json に有効な CLIENT_ID が設定されていません。');
     }
+
+    await waitForGoogleGsi();
 
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: config.CLIENT_ID,
       scope: SCOPES,
       callback: async (tokenResponse) => {
         if (tokenResponse.error) {
-          alert('認証エラーが発生しました');
+          alert(`認証エラーが発生しました: ${tokenResponse.error}`);
           return;
         }
         accessToken = tokenResponse.access_token;
@@ -68,9 +101,20 @@ window.onload = async () => {
   } catch (err) {
     console.error(err);
     loginBtn.textContent = '設定エラー';
-    alert(`初期化エラー: ${err.message}`);
+    const errBox = document.createElement('p');
+    errBox.style.color = '#ef4444';
+    errBox.style.fontWeight = 'bold';
+    errBox.style.marginTop = '16px';
+    errBox.textContent = `⚠️ ${err.message}`;
+    guestView.appendChild(errBox);
   }
-};
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}
 
 loginBtn.onclick = () => {
   if (!tokenClient) return;
@@ -600,7 +644,6 @@ function renderBooks() {
     const ownership = b.ownership || 'owned';
     const bookTags = getItemTags(b);
 
-    // メディアタブ（#書籍 / #CD / all）による絞り込み
     if (activeMediaTag !== 'all' && !bookTags.includes(activeMediaTag)) {
       return false;
     }
@@ -626,7 +669,6 @@ function renderBooks() {
     return;
   }
 
-  // ページ計算（50件ごと）
   const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
   if (currentPage > totalPages) currentPage = totalPages;
   if (currentPage < 1) currentPage = 1;
