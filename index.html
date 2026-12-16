@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Bookshelf - Googleドライブ連携 蔵書管理</title>
+  <title>My Bookshelf - Googleドライブ連携 蔵書・メディア管理</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <!-- バーコード読み取りライブラリ -->
@@ -33,11 +33,11 @@
     <main id="app-view" class="hidden">
       <!-- 登録フォーム -->
       <section class="card">
-        <h3>新しい本を登録</h3>
+        <h3>新しいアイテムを登録</h3>
 
-        <!-- ISBN・バーコード自動補完エリア -->
+        <!-- ISBN・JANバーコード自動補完エリア -->
         <div class="isbn-box">
-          <label for="isbn-input">ISBN自動補完（バーコード読み取り / 10桁・13桁手入力）</label>
+          <label for="isbn-input">ISBN / JAN自動補完（バーコード読み取り / 10桁・13桁手入力）</label>
           <div class="isbn-controls">
             <input type="text" id="isbn-input" inputmode="numeric" placeholder="例: 9784873115658">
             <button type="button" id="fetch-isbn-btn" class="secondary">書誌情報を取得</button>
@@ -47,7 +47,7 @@
           <!-- カメラプレビュー領域 -->
           <div id="scanner-wrapper" class="scanner-wrapper hidden">
             <div id="barcode-reader"></div>
-            <p class="scanner-hint">書籍の裏表紙にある「978」から始まるバーコードを枠内に映してください</p>
+            <p class="scanner-hint">書籍の「978」から始まるバーコード（またはCDのJANコード）を枠内に映してください</p>
             <button type="button" id="stop-scan-btn" class="secondary">カメラを閉じる</button>
           </div>
         </div>
@@ -55,19 +55,23 @@
         <form id="book-form">
           <div class="form-grid">
             <div class="form-group">
-              <label for="title">書籍タイトル *</label>
+              <label for="title">タイトル *</label>
               <input type="text" id="title" placeholder="例: リーダブルコード" required>
             </div>
             <div class="form-group">
-              <label for="author">著者名</label>
+              <label for="author">著者 / アーティスト</label>
               <input type="text" id="author" placeholder="例: Dustin Boswell">
             </div>
             <div class="form-group">
-              <label for="publisher">出版社</label>
+              <label for="publisher">出版社 / レーベル</label>
               <input type="text" id="publisher" placeholder="例: オライリー・ジャパン">
             </div>
             <div class="form-group">
-              <label for="status">読書ステータス</label>
+              <label for="tags">タグ（スペース区切り・#は自動付与）</label>
+              <input type="text" id="tags" placeholder="例: #書籍 技術書 プログラミング">
+            </div>
+            <div class="form-group">
+              <label for="status">読書 / 視聴ステータス</label>
               <select id="status">
                 <option value="unread">未読（積読）</option>
                 <option value="reading">読書中</option>
@@ -98,9 +102,16 @@
         </form>
       </section>
 
+      <!-- メディア種別クイック切り替えタブ（デフォルト: #書籍） -->
+      <div class="media-tabs" id="media-tabs">
+        <button type="button" class="media-tab active" data-tag="#書籍">📚 #書籍 <span id="count-book" class="tab-count">0</span></button>
+        <button type="button" class="media-tab" data-tag="#CD">💿 #CD <span id="count-cd" class="tab-count">0</span></button>
+        <button type="button" class="media-tab" data-tag="all">🗂 すべて <span id="count-all" class="tab-count">0</span></button>
+      </div>
+
       <!-- フィルター＆検索 -->
       <div class="filter-bar">
-        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・ISBN・メモで検索...">
+        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・#タグ・ISBN・メモで検索...">
         <select id="filter-status" class="filter-select">
           <option value="all">読書: すべて</option>
           <option value="unread">未読</option>
@@ -114,13 +125,19 @@
         </select>
       </div>
 
+      <!-- 上部ページャー -->
+      <div id="pager-top" class="pager hidden"></div>
+
       <!-- 書籍一覧 -->
       <div id="book-list" class="book-list"></div>
+
+      <!-- 下部ページャー -->
+      <div id="pager-bottom" class="pager hidden"></div>
     </main>
   </div>
 
   <!-- バージョン表示 -->
-  <div class="app-version">v1.2.6</div>
+  <div class="app-version">v1.3.1</div>
 
   <script src="app.js"></script>
 </body>

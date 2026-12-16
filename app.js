@@ -1,5 +1,6 @@
 const SCOPES = 'https://www.googleapis.com/auth/drive.appdata';
 const DATA_FILE_NAME = 'my_bookshelf_data.json';
+const ITEMS_PER_PAGE = 50;
 
 let tokenClient = null;
 let accessToken = null;
@@ -7,6 +8,10 @@ let driveFileId = null;
 let allBooks = [];
 let html5QrCode = null;
 let isScanning = false;
+
+// 表示状態（デフォルトは #書籍・1ページ目）
+let activeMediaTag = '#書籍';
+let currentPage = 1;
 
 // DOM要素
 const loginBtn = document.getElementById('login-btn');
@@ -21,6 +26,9 @@ const bookList = document.getElementById('book-list');
 const searchInput = document.getElementById('search-input');
 const filterStatus = document.getElementById('filter-status');
 const filterOwnership = document.getElementById('filter-ownership');
+const pagerTop = document.getElementById('pager-top');
+const pagerBottom = document.getElementById('pager-bottom');
+const mediaTabs = document.querySelectorAll('.media-tab');
 
 // ISBN関連DOM
 const isbnInput = document.getElementById('isbn-input');
@@ -29,6 +37,7 @@ const scanBarcodeBtn = document.getElementById('scan-barcode-btn');
 const stopScanBtn = document.getElementById('stop-scan-btn');
 const scannerWrapper = document.getElementById('scanner-wrapper');
 const isbnMessage = document.getElementById('isbn-message');
+const tagsInput = document.getElementById('tags');
 
 // config.json の読み込みと Google認証クライアントの初期化
 window.onload = async () => {
@@ -68,7 +77,6 @@ loginBtn.onclick = () => {
   tokenClient.requestAccessToken({ prompt: '' });
 };
 
-// ページ全体を再読み込み
 reloadBtn.onclick = () => {
   location.reload();
 };
@@ -81,11 +89,14 @@ logoutBtn.onclick = async () => {
   accessToken = null;
   driveFileId = null;
   allBooks = [];
+  currentPage = 1;
   loginBtn.classList.remove('hidden');
   userInfo.classList.add('hidden');
   guestView.classList.remove('hidden');
   appView.classList.add('hidden');
   bookList.innerHTML = '';
+  pagerTop.classList.add('hidden');
+  pagerBottom.classList.add('hidden');
 };
 
 async function onLoginSuccess() {
@@ -102,7 +113,58 @@ function setSyncStatus(text, isBusy = false) {
 }
 
 // ==========================
-// ISBN 検索・自動補完ロジック
+// メディアタブ（#書籍 / #CD / すべて）切り替え
+// ==========================
+function setActiveMediaTag(tag) {
+  activeMediaTag = tag;
+  currentPage = 1;
+  mediaTabs.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tag === tag);
+  });
+  renderBooks();
+}
+
+mediaTabs.forEach(btn => {
+  btn.addEventListener('click', () => {
+    setActiveMediaTag(btn.dataset.tag);
+  });
+});
+
+// ==========================
+// タグ整形・自動判定ヘルパー
+// ==========================
+function parseTags(rawText) {
+  if (!rawText) return [];
+  const parts = rawText
+    .split(/[\s,、]+/)
+    .map(t => t.trim())
+    .filter(Boolean)
+    .map(t => (t.startsWith('#') ? t : `#${t}`));
+  return [...new Set(parts)];
+}
+
+function detectMediaTag(code) {
+  const clean = normalizeIsbn(code);
+  if (clean.length === 13 && (clean.startsWith('49') || clean.startsWith('45'))) {
+    return '#CD';
+  }
+  return '#書籍';
+}
+
+function getItemTags(item) {
+  return Array.isArray(item.tags) && item.tags.length > 0
+    ? item.tags
+    : [detectMediaTag(item.isbn)];
+}
+
+function applyAutoMediaTag(code) {
+  const autoTag = detectMediaTag(code);
+  const currentTags = parseTags(tagsInput.value).filter(t => t !== '#書籍' && t !== '#CD');
+  tagsInput.value = [autoTag, ...currentTags].join(' ');
+}
+
+// ==========================
+// ISBN / JAN 検索・書誌情報自動補完ロジック
 // ==========================
 function setIsbnMessage(text, type = 'info') {
   isbnMessage.textContent = text;
@@ -110,37 +172,59 @@ function setIsbnMessage(text, type = 'info') {
 }
 
 function normalizeIsbn(raw) {
-  return raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+  return String(raw || '').replace(/[^0-9Xx]/g, '').toUpperCase();
 }
 
-async function lookupBookByIsbn(rawIsbn) {
-  const isbn = normalizeIsbn(rawIsbn);
-  if (isbn.length !== 10 && isbn.length !== 13) {
-    setIsbnMessage('ISBNは10桁または13桁の数字で入力してください。', 'error');
+async function lookupBookByIsbn(rawCode) {
+  const code = normalizeIsbn(rawCode);
+  if (code.length !== 10 && code.length !== 13) {
+    setIsbnMessage('ISBN / JANコードは10桁または13桁の数字で入力してください。', 'error');
     return;
   }
 
-  isbnInput.value = isbn;
-  setIsbnMessage('書誌情報を検索中...', 'info');
+  isbnInput.value = code;
+  applyAutoMediaTag(code);
+  setIsbnMessage('書誌・メディア情報を検索中...', 'info');
   fetchIsbnBtn.disabled = true;
 
   try {
-    let bookData = await fetchFromOpenBD(isbn);
-    if (!bookData) {
-      bookData = await fetchFromGoogleBooks(isbn);
-    }
+    const [openBdData, googleData, ndlData] = await Promise.allSettled([
+      fetchFromOpenBD(code),
+      fetchFromGoogleBooks(code),
+      fetchFromNDL(code)
+    ]);
 
-    if (bookData) {
-      if (bookData.title) document.getElementById('title').value = bookData.title;
-      if (bookData.author) document.getElementById('author').value = bookData.author;
-      if (bookData.publisher) document.getElementById('publisher').value = bookData.publisher;
-      setIsbnMessage(`取得完了: 「${bookData.title}」を反映しました。`, 'success');
+    const sources = [
+      openBdData.status === 'fulfilled' ? openBdData.value : null,
+      googleData.status === 'fulfilled' ? googleData.value : null,
+      ndlData.status === 'fulfilled' ? ndlData.value : null
+    ].filter(Boolean);
+
+    if (sources.length > 0) {
+      const merged = {
+        title: sources.find(s => s.title)?.title || '',
+        author: sources.find(s => s.author)?.author || '',
+        publisher: sources.find(s => s.publisher)?.publisher || '',
+        pubdate: sources.find(s => s.pubdate)?.pubdate || ''
+      };
+
+      if (merged.title) document.getElementById('title').value = merged.title;
+      if (merged.author) document.getElementById('author').value = merged.author;
+      if (merged.publisher) document.getElementById('publisher').value = merged.publisher;
+
+      const memoEl = document.getElementById('memo');
+      if (merged.pubdate && !memoEl.value.trim()) {
+        memoEl.value = `出版年月: ${merged.pubdate}`;
+      }
+
+      const missingNote = !merged.publisher ? '（※出版社データなし・手動補完可）' : '';
+      setIsbnMessage(`取得完了: 「${merged.title}」を反映しました ${missingNote}`, 'success');
     } else {
-      setIsbnMessage('該当する書籍情報が見つかりませんでした。手動で入力してください。', 'error');
+      setIsbnMessage('該当する書誌・CD情報が見つかりませんでした（自動タグは付与済）。手動で入力してください。', 'error');
     }
   } catch (err) {
     console.error(err);
-    setIsbnMessage('書誌情報の取得中に通信エラーが発生しました。', 'error');
+    setIsbnMessage('情報の取得中に通信エラーが発生しました。', 'error');
   } finally {
     fetchIsbnBtn.disabled = false;
   }
@@ -149,17 +233,33 @@ async function lookupBookByIsbn(rawIsbn) {
 async function fetchFromOpenBD(isbn) {
   const res = await fetch(`https://api.openbd.jp/v1/get?isbn=${isbn}`);
   const data = await res.json();
-  if (!data || !data[0] || !data[0].summary) return null;
+  if (!data || !data[0]) return null;
 
-  const summary = data[0].summary;
+  const summary = data[0].summary || {};
+  const onix = data[0].onix || {};
+
+  let publisher = summary.publisher || '';
+  if (!publisher && onix.PublishingDetail) {
+    const pubList = onix.PublishingDetail.Publisher;
+    if (Array.isArray(pubList) && pubList[0]?.PublisherName) {
+      publisher = pubList[0].PublisherName;
+    }
+    if (!publisher && Array.isArray(onix.PublishingDetail.Imprint) && onix.PublishingDetail.Imprint[0]?.ImprintName) {
+      publisher = onix.PublishingDetail.Imprint[0].ImprintName;
+    }
+  }
+
   const cleanAuthor = summary.author
     ? summary.author.replace(/,\s*/g, ' ').trim()
     : '';
 
+  if (!summary.title && !cleanAuthor && !publisher) return null;
+
   return {
     title: summary.title || '',
     author: cleanAuthor,
-    publisher: summary.publisher || ''
+    publisher,
+    pubdate: summary.pubdate || ''
   };
 }
 
@@ -172,7 +272,35 @@ async function fetchFromGoogleBooks(isbn) {
   return {
     title: info.title || '',
     author: info.authors ? info.authors.join(', ') : '',
-    publisher: info.publisher || ''
+    publisher: info.publisher || '',
+    pubdate: info.publishedDate || ''
+  };
+}
+
+async function fetchFromNDL(code) {
+  const param = (code.startsWith('978') || code.startsWith('979') || code.length === 10)
+    ? `isbn=${code}`
+    : `any=${code}`;
+  const res = await fetch(`https://ndlsearch.ndl.go.jp/api/opensearch?${param}`);
+  if (!res.ok) return null;
+
+  const xmlText = await res.text();
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
+  const item = xmlDoc.querySelector('item');
+  if (!item) return null;
+
+  const title = item.querySelector('title')?.textContent?.trim() || '';
+  const author = item.getElementsByTagNameNS('*', 'creator')[0]?.textContent?.trim() || '';
+  const publisher = item.getElementsByTagNameNS('*', 'publisher')[0]?.textContent?.trim() || '';
+
+  if (!title && !author && !publisher) return null;
+
+  return {
+    title,
+    author: author.replace(/,\s*/g, ' '),
+    publisher,
+    pubdate: ''
   };
 }
 
@@ -186,7 +314,7 @@ isbnInput.addEventListener('keydown', (e) => {
 });
 
 // ==========================
-// バーコードスキャナー制御（高精細・オートフォーカス対応版）
+// バーコードスキャナー制御
 // ==========================
 scanBarcodeBtn.onclick = async () => {
   if (isScanning) return;
@@ -223,18 +351,21 @@ scanBarcodeBtn.onclick = async () => {
       },
       async (decodedText) => {
         const clean = normalizeIsbn(decodedText);
-        if (clean.length === 13 && (clean.startsWith('978') || clean.startsWith('979'))) {
+        const isBookIsbn = clean.length === 13 && (clean.startsWith('978') || clean.startsWith('979'));
+        const isCdJan = clean.length === 13 && (clean.startsWith('49') || clean.startsWith('45'));
+
+        if (isBookIsbn || isCdJan) {
           await stopBarcodeScanner();
           await lookupBookByIsbn(clean);
         } else {
-          setIsbnMessage(`読み取り中（別コード検知: ${clean}）... 上段の978バーコードを映してください`, 'info');
+          setIsbnMessage(`読み取り中（別コード検知: ${clean}）... 978(書籍) または 49/45(CD) のバーコードを映してください`, 'info');
         }
       },
       () => {}
     );
 
     isScanning = true;
-    setIsbnMessage('裏表紙の上段バーコード（978...）を少し離して映してください。', 'info');
+    setIsbnMessage('バーコードを少し離して（15〜20cm）枠内に映してください。', 'info');
   } catch (err) {
     console.error(err);
     scannerWrapper.classList.add('hidden');
@@ -279,6 +410,7 @@ async function loadBooksFromDrive() {
       allBooks = [];
       await createDriveFile(allBooks);
     }
+    currentPage = 1;
     renderBooks();
     setSyncStatus('Googleドライブと同期済み');
   } catch (err) {
@@ -326,20 +458,28 @@ async function saveBooksToDrive() {
   }
 }
 
-// 書籍の追加（保存後にGoogleドライブから最新の一覧のみ再取得）
+// 書籍・メディアの追加（保存後にGoogleドライブから最新の一覧のみ再取得）
 bookForm.onsubmit = async (e) => {
   e.preventDefault();
   const submitBtn = document.getElementById('submit-btn');
   submitBtn.disabled = true;
 
   try {
+    const cleanCode = normalizeIsbn(isbnInput.value);
     const priceInput = document.getElementById('purchase-price').value;
+
+    const parsedTags = parseTags(tagsInput.value);
+    if (!parsedTags.includes('#書籍') && !parsedTags.includes('#CD')) {
+      parsedTags.unshift(detectMediaTag(cleanCode));
+    }
+
     const newBook = {
       id: crypto.randomUUID(),
-      isbn: normalizeIsbn(isbnInput.value),
+      isbn: cleanCode,
       title: document.getElementById('title').value,
       author: document.getElementById('author').value,
       publisher: document.getElementById('publisher').value,
+      tags: parsedTags,
       status: document.getElementById('status').value,
       ownership: document.getElementById('ownership').value,
       purchaseDate: document.getElementById('purchase-date').value || '',
@@ -358,6 +498,28 @@ bookForm.onsubmit = async (e) => {
   } finally {
     submitBtn.disabled = false;
   }
+};
+
+// タグクリック時の動作（#書籍 / #CD ならタブ切り替え、それ以外は検索窓へセット）
+window.filterByTag = (tag) => {
+  if (tag === '#書籍' || tag === '#CD') {
+    setActiveMediaTag(tag);
+    return;
+  }
+  if (searchInput.value.trim() === tag) {
+    searchInput.value = '';
+  } else {
+    searchInput.value = tag;
+  }
+  currentPage = 1;
+  renderBooks();
+};
+
+// ページ移動
+window.goToPage = (page) => {
+  currentPage = page;
+  renderBooks();
+  document.getElementById('media-tabs').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
 // 読書ステータス変更
@@ -382,49 +544,117 @@ window.changeOwnership = async (bookId, newOwnership) => {
 
 // 削除
 window.deleteBook = async (bookId) => {
-  if (confirm('この本を削除しますか？')) {
+  if (confirm('このアイテムを削除しますか？')) {
     allBooks = allBooks.filter(b => b.id !== bookId);
     renderBooks();
     await saveBooksToDrive();
   }
 };
 
+// タブ上の件数バッジ更新
+function updateTabCounts() {
+  let bookCount = 0;
+  let cdCount = 0;
+  allBooks.forEach(item => {
+    const tags = getItemTags(item);
+    if (tags.includes('#書籍')) bookCount++;
+    if (tags.includes('#CD')) cdCount++;
+  });
+  document.getElementById('count-book').textContent = bookCount;
+  document.getElementById('count-cd').textContent = cdCount;
+  document.getElementById('count-all').textContent = allBooks.length;
+}
+
+// ページャーHTML生成
+function renderPager(totalItems, totalPages) {
+  if (totalItems <= ITEMS_PER_PAGE) {
+    pagerTop.classList.add('hidden');
+    pagerBottom.classList.add('hidden');
+    return;
+  }
+
+  const startItem = (currentPage - 1) * ITEMS_PER_PAGE + 1;
+  const endItem = Math.min(currentPage * ITEMS_PER_PAGE, totalItems);
+
+  const html = `
+    <button type="button" class="secondary pager-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="goToPage(${currentPage - 1})">◀ 前へ</button>
+    <span class="pager-info">${currentPage} / ${totalPages} ページ（${startItem}〜${endItem}件 / 全${totalItems}件）</span>
+    <button type="button" class="secondary pager-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="goToPage(${currentPage + 1})">次へ ▶</button>
+  `;
+
+  pagerTop.innerHTML = html;
+  pagerBottom.innerHTML = html;
+  pagerTop.classList.remove('hidden');
+  pagerBottom.classList.remove('hidden');
+}
+
 // 描画処理
 function renderBooks() {
-  const keyword = searchInput.value.toLowerCase();
+  updateTabCounts();
+
+  const keyword = searchInput.value.trim().toLowerCase();
   const statusFilter = filterStatus.value;
   const ownershipFilter = filterOwnership.value;
 
   const filtered = allBooks.filter(b => {
     const ownership = b.ownership || 'owned';
+    const bookTags = getItemTags(b);
+
+    // メディアタブ（#書籍 / #CD / all）による絞り込み
+    if (activeMediaTag !== 'all' && !bookTags.includes(activeMediaTag)) {
+      return false;
+    }
+
     const matchText =
+      !keyword ||
       b.title.toLowerCase().includes(keyword) ||
       (b.author && b.author.toLowerCase().includes(keyword)) ||
       (b.publisher && b.publisher.toLowerCase().includes(keyword)) ||
       (b.isbn && b.isbn.toLowerCase().includes(keyword)) ||
-      (b.memo && b.memo.toLowerCase().includes(keyword));
+      (b.memo && b.memo.toLowerCase().includes(keyword)) ||
+      bookTags.some(t => t.toLowerCase().includes(keyword));
+
     const matchStatus = statusFilter === 'all' || b.status === statusFilter;
     const matchOwnership = ownershipFilter === 'all' || ownership === ownershipFilter;
     return matchText && matchStatus && matchOwnership;
   });
 
   if (filtered.length === 0) {
-    bookList.innerHTML = `<div class="empty-state">表示できる本がありません。（上のフォームから追加してください）</div>`;
+    pagerTop.classList.add('hidden');
+    pagerBottom.classList.add('hidden');
+    bookList.innerHTML = `<div class="empty-state">表示できるアイテムがありません。（上のフォームから追加するか、タブ・検索条件を変更してください）</div>`;
     return;
   }
+
+  // ページ計算（50件ごと）
+  const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+
+  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+  const pagedItems = filtered.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+
+  renderPager(filtered.length, totalPages);
 
   const statusLabels = { unread: '未読', reading: '読書中', done: '読了' };
   const ownershipLabels = { owned: '保有: 有り', unowned: '保有: 無し' };
 
-  bookList.innerHTML = filtered.map(book => {
+  bookList.innerHTML = pagedItems.map(book => {
     const ownership = book.ownership || 'owned';
-    const metaItems = [`著者: ${escapeHtml(book.author || '不明')}`];
-    if (book.publisher) metaItems.push(`出版社: ${escapeHtml(book.publisher)}`);
+    const bookTags = getItemTags(book);
+
+    const metaItems = [`著者/アーティスト: ${escapeHtml(book.author || '不明')}`];
+    if (book.publisher) metaItems.push(`出版社/レーベル: ${escapeHtml(book.publisher)}`);
     if (book.purchaseDate) metaItems.push(`購入日: ${escapeHtml(book.purchaseDate)}`);
     if (book.purchasePrice !== null && book.purchasePrice !== undefined && book.purchasePrice !== '') {
       metaItems.push(`価格: ¥${Number(book.purchasePrice).toLocaleString()}`);
     }
-    if (book.isbn) metaItems.push(`ISBN: ${escapeHtml(book.isbn)}`);
+    if (book.isbn) metaItems.push(`コード: ${escapeHtml(book.isbn)}`);
+
+    const tagsHtml = bookTags.map(tag => {
+      const isCd = tag === '#CD';
+      return `<button type="button" class="tag-chip ${isCd ? 'tag-cd' : 'tag-book'}" onclick="filterByTag('${escapeHtml(tag)}')" title="このタグで絞り込み">${escapeHtml(tag)}</button>`;
+    }).join('');
 
     return `
       <div class="book-item ${ownership === 'unowned' ? 'is-unowned' : ''}">
@@ -435,6 +665,7 @@ function renderBooks() {
           </div>
           <strong class="book-title">${escapeHtml(book.title)}</strong>
           <div class="book-meta">${metaItems.join(' | ')}</div>
+          <div class="tag-row">${tagsHtml}</div>
           ${book.memo ? `<p class="book-memo">${escapeHtml(book.memo)}</p>` : ''}
         </div>
         <div class="book-actions">
@@ -455,9 +686,18 @@ function renderBooks() {
 }
 
 function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  return String(str).replace(/[&<>"']/g, m => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[m]));
 }
 
-searchInput.oninput = renderBooks;
-filterStatus.onchange = renderBooks;
-filterOwnership.onchange = renderBooks;
+searchInput.oninput = () => {
+  currentPage = 1;
+  renderBooks();
+};
+filterStatus.onchange = () => {
+  currentPage = 1;
+  renderBooks();
+};
+filterOwnership.onchange = () => {
+  currentPage = 1;
+  renderBooks();
+};

@@ -20,6 +20,7 @@ body {
 .container {
   max-width: 800px;
   margin: 0 auto;
+  padding-bottom: 24px;
 }
 
 header {
@@ -29,6 +30,8 @@ header {
   margin-bottom: 24px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 header h1 {
@@ -36,8 +39,21 @@ header h1 {
   font-size: 1.5rem;
 }
 
+.auth-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#user-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .sync-status {
-  margin-right: 12px;
   font-size: 0.85rem;
   color: #166534;
   background: #dcfce7;
@@ -60,7 +76,7 @@ button {
   cursor: pointer;
   font-weight: bold;
   font-size: 0.9rem;
-  transition: opacity 0.2s;
+  transition: opacity 0.2s, background-color 0.2s;
   white-space: nowrap;
 }
 
@@ -69,7 +85,7 @@ button:hover {
 }
 
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
@@ -211,6 +227,49 @@ textarea {
   resize: vertical;
 }
 
+/* メディア種別クイック切り替えタブ（#書籍 / #CD / すべて） */
+.media-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.media-tab {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid #cbd5e1;
+  padding: 8px 14px;
+  border-radius: 20px;
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.media-tab:hover {
+  background: #f1f5f9;
+  opacity: 1;
+}
+
+.media-tab.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.tab-count {
+  background: rgba(100, 116, 139, 0.15);
+  color: inherit;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+}
+
+.media-tab.active .tab-count {
+  background: rgba(255, 255, 255, 0.25);
+}
+
 .filter-bar {
   display: flex;
   gap: 10px;
@@ -226,6 +285,30 @@ textarea {
 .filter-select {
   width: 145px;
   flex-shrink: 0;
+}
+
+/* ページャー */
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: var(--card);
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin: 12px 0;
+}
+
+.pager-info {
+  font-size: 0.88rem;
+  color: var(--muted);
+  font-weight: bold;
+}
+
+.pager-btn {
+  padding: 6px 12px;
+  font-size: 0.85rem;
 }
 
 .book-list {
@@ -271,6 +354,42 @@ textarea {
   color: var(--muted);
   font-size: 0.88rem;
   margin-top: 4px;
+}
+
+/* タグ表示・クリック絞り込みチップ */
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tag-chip {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tag-chip:hover {
+  background: #e2e8f0;
+  opacity: 1;
+}
+
+.tag-chip.tag-book {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.tag-chip.tag-cd {
+  background: #fdf4ff;
+  color: #86198f;
+  border-color: #f5d0fe;
 }
 
 .book-memo {
@@ -331,8 +450,15 @@ textarea {
   border: 1px solid #cbd5e1;
 }
 
-.hidden {
-  display: none !important;
+/* 0件時の空状態メッセージ */
+.empty-state {
+  text-align: center;
+  color: var(--muted);
+  background: var(--card);
+  padding: 32px 16px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  font-size: 0.92rem;
 }
 
 /* 画面右下端のバージョン表示 */
@@ -350,37 +476,6 @@ textarea {
   font-family: monospace;
 }
 
-/* ヘッダー右側のボタン整列（スマホ折り返し対応） */
-header {
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-#user-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.sync-status {
-  margin-right: 0;
-}
-
-/* 0件時の空状態メッセージ */
-.empty-state {
-  text-align: center;
-  color: var(--muted);
-  background: var(--card);
-  padding: 32px 16px;
-  border-radius: 8px;
-  border: 1px dashed #cbd5e1;
-  font-size: 0.92rem;
-}
-
-.auth-area {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.hidden {
+  display: none !important;
 }
