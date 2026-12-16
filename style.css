@@ -334,3 +334,18 @@ textarea {
 .hidden {
   display: none !important;
 }
+
+/* 画面右下端のバージョン表示 */
+.app-version {
+  position: fixed;
+  right: 12px;
+  bottom: 8px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  background: rgba(248, 250, 252, 0.85);
+  padding: 2px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 100;
+  font-family: monospace;
+}
