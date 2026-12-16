@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>My Bookshelf - Googleドライブ連携 蔵書・メディア管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.3.5">
+  <link rel="stylesheet" href="./style.css?v=1.4.0">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <!-- バーコード読み取りライブラリ -->
   <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
@@ -38,17 +38,17 @@
 
         <!-- ISBN・JANバーコード自動補完エリア -->
         <div class="isbn-box">
-          <label for="isbn-input">ISBN / JAN自動補完（バーコード読み取り / 10桁・13桁手入力）</label>
+          <label for="isbn-input">ISBN / JAN自動補完（書籍・CD・DVD / Blu-ray 対応）</label>
           <div class="isbn-controls">
-            <input type="text" id="isbn-input" inputmode="numeric" placeholder="例: 9784873115658">
-            <button type="button" id="fetch-isbn-btn" class="secondary">書誌情報を取得</button>
+            <input type="text" id="isbn-input" inputmode="numeric" placeholder="例: 9784873115658 / 4988...">
+            <button type="button" id="fetch-isbn-btn" class="secondary">情報を取得</button>
             <button type="button" id="scan-barcode-btn">📷 バーコード読取</button>
           </div>
           <div id="isbn-message" class="isbn-message"></div>
           <!-- カメラプレビュー領域 -->
           <div id="scanner-wrapper" class="scanner-wrapper hidden">
             <div id="barcode-reader"></div>
-            <p class="scanner-hint">書籍の「978」から始まるバーコード（またはCDのJANコード）を枠内に映してください</p>
+            <p class="scanner-hint">書籍の「978」バーコード、またはCD・DVD・BDの「49 / 45」JANコードを枠内に映してください</p>
             <button type="button" id="stop-scan-btn" class="secondary">カメラを閉じる</button>
           </div>
         </div>
@@ -60,29 +60,33 @@
               <input type="text" id="title" placeholder="例: リーダブルコード" required>
             </div>
             <div class="form-group">
-              <label for="author">著者 / アーティスト</label>
+              <label for="author">著者 / アーティスト / 監督・出演</label>
               <input type="text" id="author" placeholder="例: Dustin Boswell">
             </div>
             <div class="form-group">
-              <label for="publisher">出版社 / レーベル</label>
+              <label for="publisher">出版社 / レーベル / 発売元</label>
               <input type="text" id="publisher" placeholder="例: オライリー・ジャパン">
             </div>
             <div class="form-group">
-              <label for="tags">タグ（スペース区切り・#は自動付与）</label>
-              <input type="text" id="tags" placeholder="例: #書籍 技術書 プログラミング">
+              <label for="pubdate">出版年月（発売日）</label>
+              <input type="text" id="pubdate" placeholder="例: 2012-06">
+            </div>
+            <div class="form-group">
+              <label for="tags">タグ（種別・ジャンル自動付与 / スペース区切り）</label>
+              <input type="text" id="tags" placeholder="例: #書籍 #コンピュータ・IT / #VIDEO #Blu-ray">
             </div>
             <div class="form-group">
               <label for="status">読書 / 視聴ステータス</label>
               <select id="status">
-                <option value="unread">未読（積読）</option>
-                <option value="reading">読書中</option>
-                <option value="done">読了</option>
+                <option value="unread">未読・未視聴（積読）</option>
+                <option value="reading">読書中・視聴中</option>
+                <option value="done" selected>読了・視聴済</option>
               </select>
             </div>
             <div class="form-group">
               <label for="ownership">保有ステータス</label>
               <select id="ownership">
-                <option value="owned">有り（保有）</option>
+                <option value="owned" selected>有り（保有）</option>
                 <option value="unowned">無し（未保有・売却済など）</option>
               </select>
             </div>
@@ -107,29 +111,52 @@
       <div class="media-tabs" id="media-tabs">
         <button type="button" class="media-tab active" data-tag="#書籍">📚 #書籍 <span id="count-book" class="tab-count">0</span></button>
         <button type="button" class="media-tab" data-tag="#CD">💿 #CD <span id="count-cd" class="tab-count">0</span></button>
+        <button type="button" class="media-tab" data-tag="#VIDEO">🎬 #VIDEO <span id="count-video" class="tab-count">0</span></button>
         <button type="button" class="media-tab" data-tag="all">🗂 すべて <span id="count-all" class="tab-count">0</span></button>
       </div>
 
-      <!-- フィルター＆検索 -->
+      <!-- フィルター・検索・並び替え -->
       <div class="filter-bar">
-        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・#タグ・ISBN・メモで検索...">
-        <select id="filter-status" class="filter-select">
-          <option value="all">読書: すべて</option>
-          <option value="unread">未読</option>
-          <option value="reading">読書中</option>
-          <option value="done">読了</option>
+        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・出版年月・#タグ・コード・メモで検索...">
+        <select id="filter-status" class="filter-select" aria-label="読書ステータス絞り込み">
+          <option value="all">状態: すべて</option>
+          <option value="unread">未読・未視聴</option>
+          <option value="reading">読書・視聴中</option>
+          <option value="done">読了・視聴済</option>
         </select>
-        <select id="filter-ownership" class="filter-select">
+        <select id="filter-ownership" class="filter-select" aria-label="保有ステータス絞り込み">
           <option value="all">保有: すべて</option>
           <option value="owned">有り</option>
           <option value="unowned">無し</option>
         </select>
+        <select id="sort-order" class="sort-select" aria-label="並び替え">
+          <option value="created_desc">並び順: 登録日（新しい順）</option>
+          <option value="created_asc">並び順: 登録日（古い順）</option>
+          <option value="pubdate_desc">並び順: 出版年月（新しい順）</option>
+          <option value="pubdate_asc">並び順: 出版年月（古い順）</option>
+          <option value="purchase_desc">並び順: 購入日（新しい順）</option>
+          <option value="purchase_asc">並び順: 購入日（古い順）</option>
+          <option value="title_asc">並び順: タイトル順</option>
+          <option value="price_desc">並び順: 価格（高い順）</option>
+        </select>
+      </div>
+
+      <!-- 一括管理・削除ツールバー -->
+      <div class="bulk-bar">
+        <label class="bulk-check-label">
+          <input type="checkbox" id="select-page-all">
+          <span>このページを全選択</span>
+        </label>
+        <div class="bulk-actions">
+          <button type="button" id="delete-selected-btn" class="danger small-btn" disabled>🗑 選択した項目を削除 (0)</button>
+          <button type="button" id="clean-duplicates-btn" class="secondary small-btn" title="同じコードを持つ重複登録を検出して整理">🔍 重複データを整理</button>
+        </div>
       </div>
 
       <!-- 上部ページャー -->
       <div id="pager-top" class="pager hidden"></div>
 
-      <!-- 書籍一覧 -->
+      <!-- 書籍・メディア一覧 -->
       <div id="book-list" class="book-list"></div>
 
       <!-- 下部ページャー -->
@@ -137,8 +164,81 @@
     </main>
   </div>
 
+  <!-- 編集モーダル -->
+  <div id="edit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">アイテムを編集</h3>
+        <button type="button" id="close-edit-btn" class="secondary modal-close-btn">✕ 閉じる</button>
+      </div>
+      <form id="edit-form">
+        <input type="hidden" id="edit-id">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="edit-title">タイトル *</label>
+            <input type="text" id="edit-title" required>
+          </div>
+          <div class="form-group">
+            <label for="edit-author">著者 / アーティスト / 監督</label>
+            <input type="text" id="edit-author">
+          </div>
+          <div class="form-group">
+            <label for="edit-publisher">出版社 / レーベル / 発売元</label>
+            <input type="text" id="edit-publisher">
+          </div>
+          <div class="form-group">
+            <label for="edit-pubdate">出版年月（発売日）</label>
+            <input type="text" id="edit-pubdate" placeholder="例: 2012-06">
+          </div>
+          <div class="form-group">
+            <label for="edit-isbn">ISBN / JANコード</label>
+            <input type="text" id="edit-isbn" inputmode="numeric">
+          </div>
+          <div class="form-group">
+            <label for="edit-tags">タグ（スペース区切り）</label>
+            <input type="text" id="edit-tags" placeholder="例: #書籍 #小説 / #VIDEO #DVD">
+          </div>
+          <div class="form-group">
+            <label for="edit-status">読書 / 視聴ステータス</label>
+            <select id="edit-status">
+              <option value="unread">未読・未視聴</option>
+              <option value="reading">読書中・視聴中</option>
+              <option value="done">読了・視聴済</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-ownership">保有ステータス</label>
+            <select id="edit-ownership">
+              <option value="owned">有り（保有）</option>
+              <option value="unowned">無し（未保有・売却済など）</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-purchase-date">購入日</label>
+            <input type="date" id="edit-purchase-date">
+          </div>
+          <div class="form-group">
+            <label for="edit-purchase-price">購入価格（円）</label>
+            <input type="number" id="edit-purchase-price" min="0" step="1">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="edit-memo">メモ</label>
+          <textarea id="edit-memo" rows="3"></textarea>
+        </div>
+        <div class="modal-actions modal-actions-split">
+          <button type="button" id="modal-delete-btn" class="danger">このアイテムを削除</button>
+          <div class="modal-actions-right">
+            <button type="button" id="cancel-edit-btn" class="secondary">キャンセル</button>
+            <button type="submit" id="save-edit-btn">変更を保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- バージョン表示 -->
-  <div class="app-version">v1.3.5</div>
+  <div class="app-version">v1.4.0</div>
 
   <!-- app.js が404や構文エラーで動かなかった場合を検知する診断スクリプト -->
   <script>
@@ -153,7 +253,7 @@
     });
   </script>
   <script
-    src="./app.js?v=1.3.5"
+    src="./app.js?v=1.4.0"
     onerror="document.getElementById('boot-status').style.color='#ef4444'; document.getElementById('boot-status').style.fontWeight='bold'; document.getElementById('boot-status').textContent='⚠️ app.js が見つかりません（ファイル名の大文字小文字や配置場所を確認してください）';"
   ></script>
 </body>
