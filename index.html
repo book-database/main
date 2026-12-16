@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Bookshelf - 蔵書・読書管理</title>
+  <title>My Bookshelf - Googleドライブ連携 蔵書管理</title>
   <link rel="stylesheet" href="style.css">
+  <!-- Google Identity Services (OAuth 2.0) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <div class="container">
@@ -13,7 +15,7 @@
       <div id="auth-area">
         <button id="login-btn">Googleでログイン</button>
         <div id="user-info" class="hidden">
-          <span id="user-name" class="user-name"></span>
+          <span id="sync-status" class="sync-status">同期済み</span>
           <button id="logout-btn" class="secondary">ログアウト</button>
         </div>
       </div>
@@ -21,8 +23,8 @@
 
     <!-- ログイン前画面 -->
     <div id="guest-view" class="card guest-card">
-      <h2>あなた専用のクラウド本棚</h2>
-      <p>Googleアカウントでログインして、蔵書や読書メモを管理しましょう。</p>
+      <h2>あなたのGoogleドライブが本棚に</h2>
+      <p>Googleアカウントでログインすると、あなた自身のGoogleドライブ内に専用データファイルが自動作成されます。</p>
     </div>
 
     <!-- ログイン後メイン画面 -->
@@ -49,7 +51,7 @@
             </select>
           </div>
           <textarea id="memo" rows="2" placeholder="感想・メモ・保管場所など"></textarea>
-          <button type="submit">本棚に追加</button>
+          <button type="submit" id="submit-btn">本棚に追加</button>
         </form>
       </section>
 
@@ -69,33 +71,22 @@
     </main>
   </div>
 
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-    import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-    import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  <script>
+    // ★ここにGoogle Cloud Consoleで取得したクライアントIDを貼り付ける
+    const CLIENT_ID = 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
+    const SCOPES = 'https://www.googleapis.com/auth/drive.appdata';
+    const DATA_FILE_NAME = 'my_bookshelf_data.json';
 
-    // ★ここに自分のFirebaseプロジェクトのConfigを貼り付ける
-    const firebaseConfig = {
-      apiKey: "YOUR_API_KEY",
-      authDomain: "YOUR_PROJECT.firebaseapp.com",
-      projectId: "YOUR_PROJECT_ID",
-      storageBucket: "YOUR_PROJECT.appspot.com",
-      messagingSenderId: "YOUR_SENDER_ID",
-      appId: "YOUR_APP_ID"
-    };
-
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
-    const provider = new GoogleAuthProvider();
-
-    let currentUser = null;
-    let unsubscribeBooks = null;
+    let tokenClient;
+    let accessToken = null;
+    let driveFileId = null;
     let allBooks = [];
 
     // DOM要素
     const loginBtn = document.getElementById('login-btn');
     const logoutBtn = document.getElementById('logout-btn');
+    const userInfo = document.getElementById('user-info');
+    const syncStatus = document.getElementById('sync-status');
     const guestView = document.getElementById('guest-view');
     const appView = document.getElementById('app-view');
     const bookForm = document.getElementById('book-form');
@@ -103,62 +94,161 @@
     const searchInput = document.getElementById('search-input');
     const filterStatus = document.getElementById('filter-status');
 
-    // 認証処理
-    loginBtn.onclick = () => signInWithPopup(auth, provider);
-    logoutBtn.onclick = () => signOut(auth);
-
-    onAuthStateChanged(auth, (user) => {
-      currentUser = user;
-      if (user) {
-        loginBtn.classList.add('hidden');
-        document.getElementById('user-info').classList.remove('hidden');
-        document.getElementById('user-name').textContent = user.displayName;
-        guestView.classList.add('hidden');
-        appView.classList.remove('hidden');
-        subscribeToBooks(user.uid);
-      } else {
-        loginBtn.classList.remove('hidden');
-        document.getElementById('user-info').classList.add('hidden');
-        guestView.classList.remove('hidden');
-        appView.classList.add('hidden');
-        if (unsubscribeBooks) unsubscribeBooks();
-        bookList.innerHTML = '';
-      }
-    });
-
-    // Firestoreからリアルタイム取得
-    function subscribeToBooks(uid) {
-      const q = query(collection(db, `users/${uid}/books`), orderBy("createdAt", "desc"));
-      unsubscribeBooks = onSnapshot(q, (snapshot) => {
-        allBooks = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        renderBooks();
+    // Google認証クライアントの初期化
+    window.onload = () => {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: "248035676363-19kl7k3aq44tnspkn1b5essi7vlj763p.apps.googleusercontent.com",
+        scope: SCOPES,
+        callback: async (tokenResponse) => {
+          if (tokenResponse.error) {
+            alert('認証エラーが発生しました');
+            return;
+          }
+          accessToken = tokenResponse.access_token;
+          onLoginSuccess();
+        },
       });
+    };
+
+    loginBtn.onclick = () => {
+      tokenClient.requestAccessToken({ prompt: '' });
+    };
+
+    logoutBtn.onclick = () => {
+      if (accessToken) {
+        google.accounts.oauth2.revoke(accessToken);
+      }
+      accessToken = null;
+      driveFileId = null;
+      allBooks = [];
+      loginBtn.classList.remove('hidden');
+      userInfo.classList.add('hidden');
+      guestView.classList.remove('hidden');
+      appView.classList.add('hidden');
+      bookList.innerHTML = '';
+    };
+
+    // ログイン成功時の処理
+    async function onLoginSuccess() {
+      loginBtn.classList.add('hidden');
+      userInfo.classList.remove('hidden');
+      guestView.classList.add('hidden');
+      appView.classList.remove('hidden');
+      await loadBooksFromDrive();
+    }
+
+    // 同期ステータス表示の更新
+    function setSyncStatus(text, isBusy = false) {
+      syncStatus.textContent = text;
+      syncStatus.classList.toggle('syncing', isBusy);
+    }
+
+    // Googleドライブからデータファイルを検索・読み込み（なければ自動作成）
+    async function loadBooksFromDrive() {
+      setSyncStatus('読み込み中...', true);
+      try {
+        // 1. appDataFolder内のファイルを検索
+        const query = encodeURIComponent(`name = '${DATA_FILE_NAME}' and 'appDataFolder' in parents and trashed = false`);
+        const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name)`, {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const searchData = await searchRes.json();
+
+        if (searchData.files && searchData.files.length > 0) {
+          // 既存ファイルがある場合：中身を取得
+          driveFileId = searchData.files[0].id;
+          const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          allBooks = await fileRes.json();
+        } else {
+          // 初回ログイン時：空のJSONファイルを自動作成
+          allBooks = [];
+          await createDriveFile(allBooks);
+        }
+        renderBooks();
+        setSyncStatus('Googleドライブと同期済み');
+      } catch (err) {
+        console.error(err);
+        setSyncStatus('同期エラー');
+        alert('Googleドライブからのデータ読み込みに失敗しました。');
+      }
+    }
+
+    // 初回ファイル新規作成 (Multipart Upload)
+    async function createDriveFile(initialData) {
+      const metadata = {
+        name: DATA_FILE_NAME,
+        parents: ['appDataFolder']
+      };
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', new Blob([JSON.stringify(initialData)], { type: 'application/json' }));
+
+      const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: form
+      });
+      const data = await res.json();
+      driveFileId = data.id;
+    }
+
+    // 既存ファイルのデータを上書き保存
+    async function saveBooksToDrive() {
+      if (!driveFileId) return;
+      setSyncStatus('保存中...', true);
+      try {
+        await fetch(`https://www.googleapis.com/upload/drive/v3/files/${driveFileId}?uploadType=media`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(allBooks)
+        });
+        setSyncStatus('Googleドライブと同期済み');
+      } catch (err) {
+        console.error(err);
+        setSyncStatus('保存エラー');
+        alert('データの保存に失敗しました。');
+      }
     }
 
     // 書籍の追加
     bookForm.onsubmit = async (e) => {
       e.preventDefault();
-      if (!currentUser) return;
-
-      await addDoc(collection(db, `users/${currentUser.uid}/books`), {
+      const newBook = {
+        id: crypto.randomUUID(),
         title: document.getElementById('title').value,
         author: document.getElementById('author').value,
         status: document.getElementById('status').value,
         rating: Number(document.getElementById('rating').value),
         memo: document.getElementById('memo').value,
-        createdAt: serverTimestamp()
-      });
+        createdAt: new Date().toISOString()
+      };
+      allBooks.unshift(newBook);
+      renderBooks();
       bookForm.reset();
+      await saveBooksToDrive();
     };
 
-    // ステータス変更・削除のグローバル関数
+    // ステータス変更
     window.changeStatus = async (bookId, newStatus) => {
-      await updateDoc(doc(db, `users/${currentUser.uid}/books`, bookId), { status: newStatus });
+      const target = allBooks.find(b => b.id === bookId);
+      if (target) {
+        target.status = newStatus;
+        renderBooks();
+        await saveBooksToDrive();
+      }
     };
 
+    // 削除
     window.deleteBook = async (bookId) => {
       if (confirm('この本を削除しますか？')) {
-        await deleteDoc(doc(db, `users/${currentUser.uid}/books`, bookId));
+        allBooks = allBooks.filter(b => b.id !== bookId);
+        renderBooks();
+        await saveBooksToDrive();
       }
     };
 

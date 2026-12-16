@@ -36,9 +36,19 @@ header h1 {
   font-size: 1.5rem;
 }
 
-.user-name {
-  margin-right: 10px;
-  font-size: 0.9rem;
+.sync-status {
+  margin-right: 12px;
+  font-size: 0.85rem;
+  color: #166534;
+  background: #dcfce7;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-weight: bold;
+}
+
+.sync-status.syncing {
+  color: #854d0e;
+  background: #fef9c3;
 }
 
 button {
