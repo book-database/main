@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>My Bookshelf - Googleドライブ連携 蔵書管理</title>
   <link rel="stylesheet" href="style.css">
-  <!-- Google Identity Services (OAuth 2.0) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <!-- バーコード読み取りライブラリ -->
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
 </head>
 <body>
   <div class="container">
@@ -32,37 +33,83 @@
       <!-- 登録フォーム -->
       <section class="card">
         <h3>新しい本を登録</h3>
+
+        <!-- ISBN・バーコード自動補完エリア -->
+        <div class="isbn-box">
+          <label for="isbn-input">ISBN自動補完（バーコード読み取り / 10桁・13桁手入力）</label>
+          <div class="isbn-controls">
+            <input type="text" id="isbn-input" inputmode="numeric" placeholder="例: 9784873115658">
+            <button type="button" id="fetch-isbn-btn" class="secondary">書誌情報を取得</button>
+            <button type="button" id="scan-barcode-btn">📷 バーコード読取</button>
+          </div>
+          <div id="isbn-message" class="isbn-message"></div>
+          <!-- カメラプレビュー領域 -->
+          <div id="scanner-wrapper" class="scanner-wrapper hidden">
+            <div id="barcode-reader"></div>
+            <p class="scanner-hint">書籍の裏表紙にある「978」から始まるバーコードを枠内に映してください</p>
+            <button type="button" id="stop-scan-btn" class="secondary">カメラを閉じる</button>
+          </div>
+        </div>
+
         <form id="book-form">
           <div class="form-grid">
-            <input type="text" id="title" placeholder="書籍タイトル *" required>
-            <input type="text" id="author" placeholder="著者名">
-            <select id="status">
-              <option value="unread">未読（積読）</option>
-              <option value="reading">読書中</option>
-              <option value="done">読了</option>
-            </select>
-            <select id="rating">
-              <option value="0">評価なし</option>
-              <option value="5">★★★★★ (5)</option>
-              <option value="4">★★★★☆ (4)</option>
-              <option value="3">★★★☆☆ (3)</option>
-              <option value="2">★★☆☆☆ (2)</option>
-              <option value="1">★☆☆☆☆ (1)</option>
-            </select>
+            <div class="form-group">
+              <label for="title">書籍タイトル *</label>
+              <input type="text" id="title" placeholder="例: リーダブルコード" required>
+            </div>
+            <div class="form-group">
+              <label for="author">著者名</label>
+              <input type="text" id="author" placeholder="例: Dustin Boswell">
+            </div>
+            <div class="form-group">
+              <label for="publisher">出版社</label>
+              <input type="text" id="publisher" placeholder="例: オライリー・ジャパン">
+            </div>
+            <div class="form-group">
+              <label for="status">読書ステータス</label>
+              <select id="status">
+                <option value="unread">未読（積読）</option>
+                <option value="reading">読書中</option>
+                <option value="done">読了</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="ownership">保有ステータス</label>
+              <select id="ownership">
+                <option value="owned">有り（保有）</option>
+                <option value="unowned">無し（未保有・売却済など）</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="purchase-date">購入日</label>
+              <input type="date" id="purchase-date">
+            </div>
+            <div class="form-group">
+              <label for="purchase-price">購入価格（円）</label>
+              <input type="number" id="purchase-price" min="0" step="1" placeholder="例: 2640">
+            </div>
           </div>
-          <textarea id="memo" rows="2" placeholder="感想・メモ・保管場所など"></textarea>
+          <div class="form-group">
+            <label for="memo">メモ</label>
+            <textarea id="memo" rows="2" placeholder="感想・メモ・保管場所など"></textarea>
+          </div>
           <button type="submit" id="submit-btn">本棚に追加</button>
         </form>
       </section>
 
       <!-- フィルター＆検索 -->
       <div class="filter-bar">
-        <input type="text" id="search-input" placeholder="タイトル・著者で検索...">
+        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・ISBN・メモで検索...">
         <select id="filter-status" class="filter-select">
-          <option value="all">すべて表示</option>
+          <option value="all">読書: すべて</option>
           <option value="unread">未読</option>
           <option value="reading">読書中</option>
           <option value="done">読了</option>
+        </select>
+        <select id="filter-ownership" class="filter-select">
+          <option value="all">保有: すべて</option>
+          <option value="owned">有り</option>
+          <option value="unowned">無し</option>
         </select>
       </div>
 
@@ -73,7 +120,7 @@
 
   <script>
     // ★ここにGoogle Cloud Consoleで取得したクライアントIDを貼り付ける
-    const CLIENT_ID = 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
+    const CLIENT_ID = '248035676363-19kl7k3aq44tnspkn1b5essi7vlj763p.apps.googleusercontent.com';
     const SCOPES = 'https://www.googleapis.com/auth/drive.appdata';
     const DATA_FILE_NAME = 'my_bookshelf_data.json';
 
@@ -81,6 +128,8 @@
     let accessToken = null;
     let driveFileId = null;
     let allBooks = [];
+    let html5QrCode = null;
+    let isScanning = false;
 
     // DOM要素
     const loginBtn = document.getElementById('login-btn');
@@ -93,11 +142,20 @@
     const bookList = document.getElementById('book-list');
     const searchInput = document.getElementById('search-input');
     const filterStatus = document.getElementById('filter-status');
+    const filterOwnership = document.getElementById('filter-ownership');
+
+    // ISBN関連DOM
+    const isbnInput = document.getElementById('isbn-input');
+    const fetchIsbnBtn = document.getElementById('fetch-isbn-btn');
+    const scanBarcodeBtn = document.getElementById('scan-barcode-btn');
+    const stopScanBtn = document.getElementById('stop-scan-btn');
+    const scannerWrapper = document.getElementById('scanner-wrapper');
+    const isbnMessage = document.getElementById('isbn-message');
 
     // Google認証クライアントの初期化
     window.onload = () => {
       tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: "248035676363-19kl7k3aq44tnspkn1b5essi7vlj763p.apps.googleusercontent.com",
+        client_id: CLIENT_ID,
         scope: SCOPES,
         callback: async (tokenResponse) => {
           if (tokenResponse.error) {
@@ -114,7 +172,8 @@
       tokenClient.requestAccessToken({ prompt: '' });
     };
 
-    logoutBtn.onclick = () => {
+    logoutBtn.onclick = async () => {
+      await stopBarcodeScanner();
       if (accessToken) {
         google.accounts.oauth2.revoke(accessToken);
       }
@@ -128,7 +187,6 @@
       bookList.innerHTML = '';
     };
 
-    // ログイン成功時の処理
     async function onLoginSuccess() {
       loginBtn.classList.add('hidden');
       userInfo.classList.remove('hidden');
@@ -137,17 +195,162 @@
       await loadBooksFromDrive();
     }
 
-    // 同期ステータス表示の更新
     function setSyncStatus(text, isBusy = false) {
       syncStatus.textContent = text;
       syncStatus.classList.toggle('syncing', isBusy);
     }
 
-    // Googleドライブからデータファイルを検索・読み込み（なければ自動作成）
+    // ==========================
+    // ISBN 検索・自動補完ロジック
+    // ==========================
+    function setIsbnMessage(text, type = 'info') {
+      isbnMessage.textContent = text;
+      isbnMessage.className = `isbn-message ${type}`;
+    }
+
+    function normalizeIsbn(raw) {
+      return raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+    }
+
+    async function lookupBookByIsbn(rawIsbn) {
+      const isbn = normalizeIsbn(rawIsbn);
+      if (isbn.length !== 10 && isbn.length !== 13) {
+        setIsbnMessage('ISBNは10桁または13桁の数字で入力してください。', 'error');
+        return;
+      }
+
+      isbnInput.value = isbn;
+      setIsbnMessage('書誌情報を検索中...', 'info');
+      fetchIsbnBtn.disabled = true;
+
+      try {
+        // 1. openBD API で検索（日本の書籍に強く高速）
+        let bookData = await fetchFromOpenBD(isbn);
+
+        // 2. 見つからない場合は Google Books API にフォールバック
+        if (!bookData) {
+          bookData = await fetchFromGoogleBooks(isbn);
+        }
+
+        if (bookData) {
+          if (bookData.title) document.getElementById('title').value = bookData.title;
+          if (bookData.author) document.getElementById('author').value = bookData.author;
+          if (bookData.publisher) document.getElementById('publisher').value = bookData.publisher;
+          setIsbnMessage(`取得完了: 「${bookData.title}」を反映しました。`, 'success');
+        } else {
+          setIsbnMessage('該当する書籍情報が見つかりませんでした。手動で入力してください。', 'error');
+        }
+      } catch (err) {
+        console.error(err);
+        setIsbnMessage('書誌情報の取得中に通信エラーが発生しました。', 'error');
+      } finally {
+        fetchIsbnBtn.disabled = false;
+      }
+    }
+
+    async function fetchFromOpenBD(isbn) {
+      const res = await fetch(`https://api.openbd.jp/v1/get?isbn=${isbn}`);
+      const data = await res.json();
+      if (!data || !data[0] || !data[0].summary) return null;
+
+      const summary = data[0].summary;
+      // 著者名の整形（"著者名,姓 著者名,名" のような形式を整える）
+      const cleanAuthor = summary.author
+        ? summary.author.replace(/,\s*/g, ' ').trim()
+        : '';
+
+      return {
+        title: summary.title || '',
+        author: cleanAuthor,
+        publisher: summary.publisher || ''
+      };
+    }
+
+    async function fetchFromGoogleBooks(isbn) {
+      const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+      const data = await res.json();
+      if (!data.items || data.items.length === 0) return null;
+
+      const info = data.items[0].volumeInfo;
+      return {
+        title: info.title || '',
+        author: info.authors ? info.authors.join(', ') : '',
+        publisher: info.publisher || ''
+      };
+    }
+
+    fetchIsbnBtn.onclick = () => lookupBookByIsbn(isbnInput.value);
+
+    // ISBN入力欄でのEnterキーで検索実行（フォーム送信を防ぐ）
+    isbnInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        lookupBookByIsbn(isbnInput.value);
+      }
+    });
+
+    // ==========================
+    // バーコードスキャナー制御
+    // ==========================
+    scanBarcodeBtn.onclick = async () => {
+      if (isScanning) return;
+      scannerWrapper.classList.remove('hidden');
+      setIsbnMessage('カメラを起動しています...', 'info');
+
+      try {
+        html5QrCode = new Html5Qrcode("barcode-reader");
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          {
+            fps: 10,
+            qrbox: { width: 260, height: 120 },
+            formatsToSupport: [
+              Html5QrcodeSupportedFormats.EAN_13,
+              Html5QrcodeSupportedFormats.EAN_8
+            ]
+          },
+          async (decodedText) => {
+            // 日本の書籍裏表紙の上段ISBN（978または979始まり）のみ採用し、下段の価格コード(192...)を無視する
+            const clean = normalizeIsbn(decodedText);
+            if (clean.length === 13 && (clean.startsWith('978') || clean.startsWith('979'))) {
+              await stopBarcodeScanner();
+              await lookupBookByIsbn(clean);
+            }
+          },
+          () => {
+            // スキャン中のフレーム単位の未検出エラーは無視
+          }
+        );
+        isScanning = true;
+        setIsbnMessage('バーコードをカメラに映してください。', 'info');
+      } catch (err) {
+        console.error(err);
+        scannerWrapper.classList.add('hidden');
+        setIsbnMessage('カメラを起動できませんでした。ブラウザのカメラ許可を確認してください。', 'error');
+      }
+    };
+
+    stopScanBtn.onclick = () => stopBarcodeScanner();
+
+    async function stopBarcodeScanner() {
+      if (html5QrCode && isScanning) {
+        try {
+          await html5QrCode.stop();
+          html5QrCode.clear();
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      isScanning = false;
+      scannerWrapper.classList.add('hidden');
+    }
+
+    // ==========================
+    // Google Drive 同期処理
+    // ==========================
     async function loadBooksFromDrive() {
       setSyncStatus('読み込み中...', true);
       try {
-        // 1. appDataFolder内のファイルを検索
         const query = encodeURIComponent(`name = '${DATA_FILE_NAME}' and 'appDataFolder' in parents and trashed = false`);
         const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name)`, {
           headers: { Authorization: `Bearer ${accessToken}` }
@@ -155,14 +358,12 @@
         const searchData = await searchRes.json();
 
         if (searchData.files && searchData.files.length > 0) {
-          // 既存ファイルがある場合：中身を取得
           driveFileId = searchData.files[0].id;
           const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
             headers: { Authorization: `Bearer ${accessToken}` }
           });
           allBooks = await fileRes.json();
         } else {
-          // 初回ログイン時：空のJSONファイルを自動作成
           allBooks = [];
           await createDriveFile(allBooks);
         }
@@ -175,7 +376,6 @@
       }
     }
 
-    // 初回ファイル新規作成 (Multipart Upload)
     async function createDriveFile(initialData) {
       const metadata = {
         name: DATA_FILE_NAME,
@@ -194,7 +394,6 @@
       driveFileId = data.id;
     }
 
-    // 既存ファイルのデータを上書き保存
     async function saveBooksToDrive() {
       if (!driveFileId) return;
       setSyncStatus('保存中...', true);
@@ -218,26 +417,43 @@
     // 書籍の追加
     bookForm.onsubmit = async (e) => {
       e.preventDefault();
+      const priceInput = document.getElementById('purchase-price').value;
       const newBook = {
         id: crypto.randomUUID(),
+        isbn: normalizeIsbn(isbnInput.value),
         title: document.getElementById('title').value,
         author: document.getElementById('author').value,
+        publisher: document.getElementById('publisher').value,
         status: document.getElementById('status').value,
-        rating: Number(document.getElementById('rating').value),
+        ownership: document.getElementById('ownership').value,
+        purchaseDate: document.getElementById('purchase-date').value || '',
+        purchasePrice: priceInput !== '' ? Number(priceInput) : null,
         memo: document.getElementById('memo').value,
         createdAt: new Date().toISOString()
       };
       allBooks.unshift(newBook);
       renderBooks();
       bookForm.reset();
+      isbnInput.value = '';
+      setIsbnMessage('');
       await saveBooksToDrive();
     };
 
-    // ステータス変更
+    // 読書ステータス変更
     window.changeStatus = async (bookId, newStatus) => {
       const target = allBooks.find(b => b.id === bookId);
       if (target) {
         target.status = newStatus;
+        renderBooks();
+        await saveBooksToDrive();
+      }
+    };
+
+    // 保有ステータス変更
+    window.changeOwnership = async (bookId, newOwnership) => {
+      const target = allBooks.find(b => b.id === bookId);
+      if (target) {
+        target.ownership = newOwnership;
         renderBooks();
         await saveBooksToDrive();
       }
@@ -256,44 +472,69 @@
     function renderBooks() {
       const keyword = searchInput.value.toLowerCase();
       const statusFilter = filterStatus.value;
+      const ownershipFilter = filterOwnership.value;
 
       const filtered = allBooks.filter(b => {
-        const matchText = b.title.toLowerCase().includes(keyword) || (b.author && b.author.toLowerCase().includes(keyword));
+        const ownership = b.ownership || 'owned';
+        const matchText =
+          b.title.toLowerCase().includes(keyword) ||
+          (b.author && b.author.toLowerCase().includes(keyword)) ||
+          (b.publisher && b.publisher.toLowerCase().includes(keyword)) ||
+          (b.isbn && b.isbn.toLowerCase().includes(keyword)) ||
+          (b.memo && b.memo.toLowerCase().includes(keyword));
         const matchStatus = statusFilter === 'all' || b.status === statusFilter;
-        return matchText && matchStatus;
+        const matchOwnership = ownershipFilter === 'all' || ownership === ownershipFilter;
+        return matchText && matchStatus && matchOwnership;
       });
 
       const statusLabels = { unread: '未読', reading: '読書中', done: '読了' };
-      
-      bookList.innerHTML = filtered.map(book => `
-        <div class="book-item">
-          <div class="book-info">
-            <span class="badge status-${book.status}">${statusLabels[book.status]}</span>
-            <strong class="book-title">${escapeHtml(book.title)}</strong>
-            <div class="book-meta">
-              著者: ${escapeHtml(book.author || '不明')} ${book.rating > 0 ? ' | ' + '★'.repeat(book.rating) : ''}
+      const ownershipLabels = { owned: '保有: 有り', unowned: '保有: 無し' };
+
+      bookList.innerHTML = filtered.map(book => {
+        const ownership = book.ownership || 'owned';
+        const metaItems = [`著者: ${escapeHtml(book.author || '不明')}`];
+        if (book.publisher) metaItems.push(`出版社: ${escapeHtml(book.publisher)}`);
+        if (book.purchaseDate) metaItems.push(`購入日: ${escapeHtml(book.purchaseDate)}`);
+        if (book.purchasePrice !== null && book.purchasePrice !== undefined && book.purchasePrice !== '') {
+          metaItems.push(`価格: ¥${Number(book.purchasePrice).toLocaleString()}`);
+        }
+        if (book.isbn) metaItems.push(`ISBN: ${escapeHtml(book.isbn)}`);
+
+        return `
+          <div class="book-item ${ownership === 'unowned' ? 'is-unowned' : ''}">
+            <div class="book-info">
+              <div class="badge-row">
+                <span class="badge status-${book.status}">${statusLabels[book.status]}</span>
+                <span class="badge ownership-${ownership}">${ownershipLabels[ownership]}</span>
+              </div>
+              <strong class="book-title">${escapeHtml(book.title)}</strong>
+              <div class="book-meta">${metaItems.join(' | ')}</div>
+              ${book.memo ? `<p class="book-memo">${escapeHtml(book.memo)}</p>` : ''}
             </div>
-            ${book.memo ? `<p class="book-memo">${escapeHtml(book.memo)}</p>` : ''}
+            <div class="book-actions">
+              <select onchange="changeStatus('${book.id}', this.value)" class="status-select" aria-label="読書ステータス">
+                <option value="unread" ${book.status === 'unread' ? 'selected' : ''}>未読</option>
+                <option value="reading" ${book.status === 'reading' ? 'selected' : ''}>読書中</option>
+                <option value="done" ${book.status === 'done' ? 'selected' : ''}>読了</option>
+              </select>
+              <select onchange="changeOwnership('${book.id}', this.value)" class="status-select" aria-label="保有ステータス">
+                <option value="owned" ${ownership === 'owned' ? 'selected' : ''}>保有: 有り</option>
+                <option value="unowned" ${ownership === 'unowned' ? 'selected' : ''}>保有: 無し</option>
+              </select>
+              <button class="danger" onclick="deleteBook('${book.id}')">削除</button>
+            </div>
           </div>
-          <div class="book-actions">
-            <select onchange="changeStatus('${book.id}', this.value)" class="status-select">
-              <option value="unread" ${book.status === 'unread' ? 'selected' : ''}>未読</option>
-              <option value="reading" ${book.status === 'reading' ? 'selected' : ''}>読書中</option>
-              <option value="done" ${book.status === 'done' ? 'selected' : ''}>読了</option>
-            </select>
-            <button class="danger" onclick="deleteBook('${book.id}')">削除</button>
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
-    // XSS対策
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, m => ({ '&': '&', '<': '<', '>': '>', '"': '"', "'": ''' }[m]));
+      return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
 
     searchInput.oninput = renderBooks;
     filterStatus.onchange = renderBooks;
+    filterOwnership.onchange = renderBooks;
   </script>
 </body>
 </html>
