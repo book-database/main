@@ -14,9 +14,10 @@
     <header>
       <h1>📚 My Bookshelf</h1>
       <div id="auth-area">
-        <button id="login-btn">Googleでログイン</button>
+        <button id="login-btn" disabled>設定読込中...</button>
         <div id="user-info" class="hidden">
           <span id="sync-status" class="sync-status">同期済み</span>
+          <button id="reload-btn" class="secondary" title="ページ全体を再読み込み">🔄 再読込</button>
           <button id="logout-btn" class="secondary">ログアウト</button>
         </div>
       </div>
@@ -118,13 +119,14 @@
     </main>
   </div>
 
+  <!-- バージョン表示 -->
+  <div class="app-version">v1.2.4</div>
+
   <script>
-    // ★ここにGoogle Cloud Consoleで取得したクライアントIDを貼り付ける
-    const CLIENT_ID = '248035676363-19kl7k3aq44tnspkn1b5essi7vlj763p.apps.googleusercontent.com';
     const SCOPES = 'https://www.googleapis.com/auth/drive.appdata';
     const DATA_FILE_NAME = 'my_bookshelf_data.json';
 
-    let tokenClient;
+    let tokenClient = null;
     let accessToken = null;
     let driveFileId = null;
     let allBooks = [];
@@ -133,6 +135,7 @@
 
     // DOM要素
     const loginBtn = document.getElementById('login-btn');
+    const reloadBtn = document.getElementById('reload-btn');
     const logoutBtn = document.getElementById('logout-btn');
     const userInfo = document.getElementById('user-info');
     const syncStatus = document.getElementById('sync-status');
@@ -152,24 +155,47 @@
     const scannerWrapper = document.getElementById('scanner-wrapper');
     const isbnMessage = document.getElementById('isbn-message');
 
-    // Google認証クライアントの初期化
-    window.onload = () => {
-      tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: CLIENT_ID,
-        scope: SCOPES,
-        callback: async (tokenResponse) => {
-          if (tokenResponse.error) {
-            alert('認証エラーが発生しました');
-            return;
-          }
-          accessToken = tokenResponse.access_token;
-          onLoginSuccess();
-        },
-      });
+    // config.json の読み込みと Google認証クライアントの初期化
+    window.onload = async () => {
+      try {
+        const res = await fetch('./config.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`config.json の読み込みに失敗 (${res.status})`);
+        const config = await res.json();
+
+        if (!config.CLIENT_ID || config.CLIENT_ID.startsWith('YOUR_')) {
+          throw new Error('config.json に有効な CLIENT_ID が設定されていません');
+        }
+
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: config.CLIENT_ID,
+          scope: SCOPES,
+          callback: async (tokenResponse) => {
+            if (tokenResponse.error) {
+              alert('認証エラーが発生しました');
+              return;
+            }
+            accessToken = tokenResponse.access_token;
+            onLoginSuccess();
+          },
+        });
+
+        loginBtn.textContent = 'Googleでログイン';
+        loginBtn.disabled = false;
+      } catch (err) {
+        console.error(err);
+        loginBtn.textContent = '設定エラー';
+        alert(`初期化エラー: ${err.message}`);
+      }
     };
 
     loginBtn.onclick = () => {
+      if (!tokenClient) return;
       tokenClient.requestAccessToken({ prompt: '' });
+    };
+
+    // ページ全体を再読み込み
+    reloadBtn.onclick = () => {
+      location.reload();
     };
 
     logoutBtn.onclick = async () => {
@@ -224,10 +250,7 @@
       fetchIsbnBtn.disabled = true;
 
       try {
-        // 1. openBD API で検索（日本の書籍に強く高速）
         let bookData = await fetchFromOpenBD(isbn);
-
-        // 2. 見つからない場合は Google Books API にフォールバック
         if (!bookData) {
           bookData = await fetchFromGoogleBooks(isbn);
         }
@@ -254,7 +277,6 @@
       if (!data || !data[0] || !data[0].summary) return null;
 
       const summary = data[0].summary;
-      // 著者名の整形（"著者名,姓 著者名,名" のような形式を整える）
       const cleanAuthor = summary.author
         ? summary.author.replace(/,\s*/g, ' ').trim()
         : '';
@@ -281,7 +303,6 @@
 
     fetchIsbnBtn.onclick = () => lookupBookByIsbn(isbnInput.value);
 
-    // ISBN入力欄でのEnterキーで検索実行（フォーム送信を防ぐ）
     isbnInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -299,7 +320,6 @@
 
       try {
         html5QrCode = new Html5Qrcode("barcode-reader", {
-          // ブラウザ標準の高速バーコード認識エンジン（Chrome/Safari等）を優先使用
           experimentalFeatures: {
             useBarCodeDetectorIfSupported: true
           },
@@ -310,13 +330,11 @@
           { facingMode: "environment" },
           {
             fps: 15,
-            // 画面サイズに合わせて横長の読み取り枠を動的に確保
             qrbox: (viewfinderWidth, viewfinderHeight) => {
               const width = Math.floor(viewfinderWidth * 0.85);
               const height = Math.floor(Math.min(viewfinderHeight * 0.45, 160));
               return { width, height };
             },
-            // 高解像度＆連続オートフォーカスを要求してバーコードの線を鮮明にする
             videoConstraints: {
               facingMode: "environment",
               width: { ideal: 1280 },
@@ -330,18 +348,14 @@
           },
           async (decodedText) => {
             const clean = normalizeIsbn(decodedText);
-            // 978 または 979 から始まる13桁のISBNを検知したら確定
             if (clean.length === 13 && (clean.startsWith('978') || clean.startsWith('979'))) {
               await stopBarcodeScanner();
               await lookupBookByIsbn(clean);
             } else {
-              // 下段の価格バーコード(192...)等を拾った場合は画面に状況を表示して継続
               setIsbnMessage(`読み取り中（別コード検知: ${clean}）... 上段の978バーコードを映してください`, 'info');
             }
           },
-          () => {
-            // スキャン中のフレーム単位の未検出は無視
-          }
+          () => {}
         );
 
         isScanning = true;
@@ -352,21 +366,6 @@
         setIsbnMessage(`カメラ起動エラー: ${err.message || err}`, 'error');
       }
     };
-
-    stopScanBtn.onclick = () => stopBarcodeScanner();
-
-    async function stopBarcodeScanner() {
-      if (html5QrCode && isScanning) {
-        try {
-          await html5QrCode.stop();
-          html5QrCode.clear();
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      isScanning = false;
-      scannerWrapper.classList.add('hidden');
-    }
 
     stopScanBtn.onclick = () => stopBarcodeScanner();
 
@@ -452,29 +451,38 @@
       }
     }
 
-    // 書籍の追加
+    // 書籍の追加（保存後にGoogleドライブから最新の一覧のみ再取得）
     bookForm.onsubmit = async (e) => {
       e.preventDefault();
-      const priceInput = document.getElementById('purchase-price').value;
-      const newBook = {
-        id: crypto.randomUUID(),
-        isbn: normalizeIsbn(isbnInput.value),
-        title: document.getElementById('title').value,
-        author: document.getElementById('author').value,
-        publisher: document.getElementById('publisher').value,
-        status: document.getElementById('status').value,
-        ownership: document.getElementById('ownership').value,
-        purchaseDate: document.getElementById('purchase-date').value || '',
-        purchasePrice: priceInput !== '' ? Number(priceInput) : null,
-        memo: document.getElementById('memo').value,
-        createdAt: new Date().toISOString()
-      };
-      allBooks.unshift(newBook);
-      renderBooks();
-      bookForm.reset();
-      isbnInput.value = '';
-      setIsbnMessage('');
-      await saveBooksToDrive();
+      const submitBtn = document.getElementById('submit-btn');
+      submitBtn.disabled = true;
+
+      try {
+        const priceInput = document.getElementById('purchase-price').value;
+        const newBook = {
+          id: crypto.randomUUID(),
+          isbn: normalizeIsbn(isbnInput.value),
+          title: document.getElementById('title').value,
+          author: document.getElementById('author').value,
+          publisher: document.getElementById('publisher').value,
+          status: document.getElementById('status').value,
+          ownership: document.getElementById('ownership').value,
+          purchaseDate: document.getElementById('purchase-date').value || '',
+          purchasePrice: priceInput !== '' ? Number(priceInput) : null,
+          memo: document.getElementById('memo').value,
+          createdAt: new Date().toISOString()
+        };
+
+        allBooks.unshift(newBook);
+        bookForm.reset();
+        isbnInput.value = '';
+        setIsbnMessage('');
+
+        await saveBooksToDrive();
+        await loadBooksFromDrive();
+      } finally {
+        submitBtn.disabled = false;
+      }
     };
 
     // 読書ステータス変更
@@ -525,6 +533,11 @@
         return matchText && matchStatus && matchOwnership;
       });
 
+      if (filtered.length === 0) {
+        bookList.innerHTML = `<div class="empty-state">表示できる本がありません。（上のフォームから追加してください）</div>`;
+        return;
+      }
+
       const statusLabels = { unread: '未読', reading: '読書中', done: '読了' };
       const ownershipLabels = { owned: '保有: 有り', unowned: '保有: 無し' };
 
@@ -574,7 +587,5 @@
     filterStatus.onchange = renderBooks;
     filterOwnership.onchange = renderBooks;
   </script>
-  <!-- バージョン表示 -->
-  <div class="app-version">v1.2.0</div>
 </body>
 </html>

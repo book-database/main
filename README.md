@@ -37,19 +37,12 @@ GitHub Pages（Organization）と Google Drive API のみで構成された、�
 
 ```text
 .
-├── index.html   # アプリケーション本体（HTML構造・Google Drive API連携ロジック）
-├── style.css    # レイアウト・デザイン定義
-└── README.md    # 本ドキュメント
+├── index.html     # アプリ本体（v1.2.4）
+├── style.css      # スタイルシート
+├── config.json    # ★新規作成（CLIENT_IDをここに1回だけ記述）
+└── README.md
 
 - **フロントエンド**: HTML5 / CSS3 / Vanilla JavaScript
 - **ホスティング**: GitHub Pages
 - **認証**: Google Identity Services (OAuth 2.0)
 - **データストレージ**: Google Drive API v3 (`drive.appdata` スコープ)
-
-## 📂 ディレクトリ構成
-
-```text
-.
-├── index.html   # アプリケーション本体（HTML構造・Google Drive API連携ロジック）
-├── style.css    # レイアウト・デザイン定義
-└── README.md    # 本ドキュメント

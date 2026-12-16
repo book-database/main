@@ -349,3 +349,31 @@ textarea {
   z-index: 100;
   font-family: monospace;
 }
+
+/* ヘッダー右側のボタン整列（スマホ折り返し対応） */
+header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+#user-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-status {
+  margin-right: 0;
+}
+
+/* 0件時の空状態メッセージ */
+.empty-state {
+  text-align: center;
+  color: var(--muted);
+  background: var(--card);
+  padding: 32px 16px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  font-size: 0.92rem;
+}
