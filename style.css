@@ -258,6 +258,59 @@ textarea {
   resize: vertical;
 }
 
+/* 6項目の形態・利用区分チェックボックス */
+.format-checklist-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.format-checklist-label {
+  font-size: 0.82rem;
+  font-weight: bold;
+  color: var(--muted);
+  margin-bottom: 8px;
+  display: block;
+}
+
+.format-checks-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+@media (max-width: 560px) {
+  .format-checks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.format-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+  color: var(--text) !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  user-select: none;
+}
+
+.format-check-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.format-badge {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
 /* メディア種別クイック切り替えタブ */
 .media-tabs {
   display: flex;
@@ -600,7 +653,7 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
@@ -612,6 +665,46 @@ textarea {
 .modal-close-btn {
   padding: 4px 10px;
   font-size: 0.82rem;
+}
+
+.refetch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.refetch-message {
+  font-size: 0.82rem;
+}
+
+.refetch-message.muted {
+  color: var(--muted);
+}
+
+.refetch-message.info {
+  color: var(--primary);
+  font-weight: bold;
+}
+
+.refetch-message.success {
+  color: #166534;
+  font-weight: bold;
+}
+
+.refetch-message.warning {
+  color: var(--warning);
+  font-weight: bold;
+}
+
+.refetch-message.error {
+  color: var(--danger);
+  font-weight: bold;
 }
 
 .modal-actions {

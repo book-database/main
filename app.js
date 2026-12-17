@@ -5,6 +5,16 @@ const DATA_FILE_NAME = 'my_bookshelf_data.json';
 const ITEMS_PER_PAGE = 50;
 const MEDIA_ROOT_TAGS = ['#書籍', '#CD', '#VIDEO'];
 
+// 6つの形態・利用区分チェック項目（既存データとの互換性のため配列として永続化）
+const FORMAT_OPTIONS = [
+  '単行本',
+  'ノベルズ',
+  '文庫',
+  '図書館',
+  '電子書籍',
+  'オーディオブック'
+];
+
 let tokenClient = null;
 let accessToken = null;
 let driveFileId = null;
@@ -37,6 +47,10 @@ const pagerTop = document.getElementById('pager-top');
 const pagerBottom = document.getElementById('pager-bottom');
 const mediaTabs = document.querySelectorAll('.media-tab');
 
+// 6項目チェックボックスコンテナ
+const createFormatChecksContainer = document.getElementById('create-format-checks');
+const editFormatChecksContainer = document.getElementById('edit-format-checks');
+
 // 一括削除DOM
 const selectPageAll = document.getElementById('select-page-all');
 const deleteSelectedBtn = document.getElementById('delete-selected-btn');
@@ -59,6 +73,48 @@ const closeEditBtn = document.getElementById('close-edit-btn');
 const cancelEditBtn = document.getElementById('cancel-edit-btn');
 const saveEditBtn = document.getElementById('save-edit-btn');
 const modalDeleteBtn = document.getElementById('modal-delete-btn');
+const refetchEditBtn = document.getElementById('refetch-edit-btn');
+const editRefetchMessage = document.getElementById('edit-refetch-message');
+
+// チェックボックス群の描画初期化
+function renderFormatCheckboxes(container, namePrefix) {
+  if (!container) return;
+  container.innerHTML = FORMAT_OPTIONS.map((label, idx) => {
+    const id = namePrefix + '-fmt-' + idx;
+    return (
+      '<label class="format-check-item" for="' + id + '">' +
+        '<input type="checkbox" id="' + id + '" name="' + namePrefix + '-format" value="' + escapeHtml(label) + '">' +
+        '<span>' + escapeHtml(label) + '</span>' +
+      '</label>'
+    );
+  }).join('');
+}
+
+function getCheckedFormats(container) {
+  if (!container) return [];
+  const checked = Array.from(container.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
+  return FORMAT_OPTIONS.filter((opt) => checked.includes(opt));
+}
+
+function setCheckedFormats(container, values, mergeOnly = false) {
+  if (!container) return;
+  const set = new Set(Array.isArray(values) ? values : []);
+  container.querySelectorAll('input[type="checkbox"]').forEach((el) => {
+    if (mergeOnly) {
+      if (set.has(el.value)) el.checked = true;
+    } else {
+      el.checked = set.has(el.value);
+    }
+  });
+}
+
+function getItemFormats(item) {
+  if (!item || !Array.isArray(item.formats)) return [];
+  return FORMAT_OPTIONS.filter((opt) => item.formats.includes(opt));
+}
+
+renderFormatCheckboxes(createFormatChecksContainer, 'create');
+renderFormatCheckboxes(editFormatChecksContainer, 'edit');
 
 function setBootMessage(msg, isError = false) {
   if (!bootStatus) return;
@@ -216,7 +272,7 @@ mediaTabs.forEach((btn) => {
 });
 
 // ==========================
-// タグ・メディア種別・ジャンル自動判定ヘルパー
+// タグ・形態・ジャンル自動判定ヘルパー
 // ==========================
 function parseTags(rawText) {
   if (!rawText) return [];
@@ -228,7 +284,7 @@ function parseTags(rawText) {
   return [...new Set(parts)];
 }
 
-// タイトルやメタ情報から DVD / Blu-ray 等の映像作品キーワードを検出
+// 映像作品キーワード（DVD / Blu-ray 等）検出
 function detectVideoFormatTags(text) {
   if (!text) return [];
   const s = String(text);
@@ -248,7 +304,6 @@ function detectVideoFormatTags(text) {
   return [...new Set(found)];
 }
 
-// コードと周辺テキストからルート種別タグ（#書籍 / #CD / #VIDEO）を決定
 function detectMediaTag(code, hintText = '') {
   const videoHints = detectVideoFormatTags(hintText);
   if (videoHints.includes('#VIDEO')) {
@@ -268,17 +323,23 @@ function getItemTags(item) {
   return [detectMediaTag(item.isbn, item.title)];
 }
 
-// Cコード（日本図書コード4桁）から形態タグ・ジャンルタグに変換
-function parseCCodeTags(cCodeRaw) {
-  if (!cCodeRaw) return [];
+// Cコード（日本図書コード4桁）から形態タグ・ジャンルタグ・形態チェック候補を抽出
+// ※ノベルズは文字列マッチを行わず、新書判（形態2）＋文学/小説分類（90〜98）から推測
+function parseCCodeInfo(cCodeRaw) {
+  const result = {
+    tags: [],
+    formats: []
+  };
+  if (!cCodeRaw) return result;
   const digits = String(cCodeRaw).replace(/\D/g, '');
-  if (digits.length < 4) return [];
+  if (digits.length < 4) return result;
 
-  const tags = [];
   const formDigit = digits[1];
   const genreCode = digits.slice(2, 4);
+  const gNum = Number(genreCode);
+  const isNovelOrLit = gNum >= 90 && gNum <= 98;
 
-  const formMap = {
+  const formTagMap = {
     '0': '#単行本',
     '1': '#文庫',
     '2': '#新書',
@@ -289,36 +350,47 @@ function parseCCodeTags(cCodeRaw) {
     '7': '#絵本',
     '9': '#コミック'
   };
-  if (formMap[formDigit]) tags.push(formMap[formDigit]);
+  if (formTagMap[formDigit]) {
+    result.tags.push(formTagMap[formDigit]);
+  }
 
-  const gNum = Number(genreCode);
-  if (gNum >= 10 && gNum <= 16) tags.push('#哲学・心理・宗教');
-  else if (gNum >= 20 && gNum <= 26) tags.push('#歴史・地理');
-  else if (gNum === 30 || gNum === 31 || gNum === 32 || gNum === 36 || gNum === 39) tags.push('#社会・政治・法律');
-  else if (gNum === 33 || gNum === 34) tags.push('#ビジネス・経済');
-  else if (gNum === 37) tags.push('#教育');
-  else if (gNum >= 40 && gNum <= 48) tags.push('#自然科学・理学');
-  else if (gNum === 47) tags.push('#医学・健康');
-  else if (gNum === 55) tags.push('#コンピュータ・IT');
-  else if (gNum >= 50 && gNum <= 58) tags.push('#工学・技術');
-  else if (gNum === 59 || gNum === 77) tags.push('#生活・暮らし');
-  else if (gNum >= 60 && gNum <= 65) tags.push('#産業');
-  else if (gNum === 71 || gNum === 72) tags.push('#芸術・アート');
-  else if (gNum === 73) tags.push('#音楽');
-  else if (gNum === 74) tags.push('#映画・演劇');
-  else if (gNum === 75 || gNum === 78) tags.push('#趣味・スポーツ');
-  else if (gNum === 76) tags.push('#ゲーム・サブカル');
-  else if (gNum === 79) tags.push('#コミック');
-  else if (gNum >= 80 && gNum <= 87) tags.push('#語学');
-  else if (gNum === 91 || gNum === 92) tags.push('#詩歌・戯曲');
-  else if (gNum === 93 || gNum === 97) tags.push('#小説・物語');
-  else if (gNum === 95) tags.push('#エッセイ・評論');
-  else if (gNum >= 90 && gNum <= 98) tags.push('#文学');
+  // 6項目チェックリスト向けの自動判定（単行本 / 文庫 / ノベルズ）
+  if (formDigit === '0') {
+    result.formats.push('単行本');
+  } else if (formDigit === '1') {
+    result.formats.push('文庫');
+  } else if (formDigit === '2' && isNovelOrLit) {
+    result.formats.push('ノベルズ');
+  }
 
-  return [...new Set(tags)];
+  if (gNum >= 10 && gNum <= 16) result.tags.push('#哲学・心理・宗教');
+  else if (gNum >= 20 && gNum <= 26) result.tags.push('#歴史・地理');
+  else if (gNum === 30 || gNum === 31 || gNum === 32 || gNum === 36 || gNum === 39) result.tags.push('#社会・政治・法律');
+  else if (gNum === 33 || gNum === 34) result.tags.push('#ビジネス・経済');
+  else if (gNum === 37) result.tags.push('#教育');
+  else if (gNum >= 40 && gNum <= 48) result.tags.push('#自然科学・理学');
+  else if (gNum === 47) result.tags.push('#医学・健康');
+  else if (gNum === 55) result.tags.push('#コンピュータ・IT');
+  else if (gNum >= 50 && gNum <= 58) result.tags.push('#工学・技術');
+  else if (gNum === 59 || gNum === 77) result.tags.push('#生活・暮らし');
+  else if (gNum >= 60 && gNum <= 65) result.tags.push('#産業');
+  else if (gNum === 71 || gNum === 72) result.tags.push('#芸術・アート');
+  else if (gNum === 73) result.tags.push('#音楽');
+  else if (gNum === 74) result.tags.push('#映画・演劇');
+  else if (gNum === 75 || gNum === 78) result.tags.push('#趣味・スポーツ');
+  else if (gNum === 76) result.tags.push('#ゲーム・サブカル');
+  else if (gNum === 79) result.tags.push('#コミック');
+  else if (gNum >= 80 && gNum <= 87) result.tags.push('#語学');
+  else if (gNum === 91 || gNum === 92) result.tags.push('#詩歌・戯曲');
+  else if (gNum === 93 || gNum === 97) result.tags.push('#小説・物語');
+  else if (gNum === 95) result.tags.push('#エッセイ・評論');
+  else if (isNovelOrLit) result.tags.push('#文学');
+
+  result.tags = [...new Set(result.tags)];
+  result.formats = [...new Set(result.formats)];
+  return result;
 }
 
-// Google Books の英語カテゴリや NDL の分類/件名を日本語タグに変換
 function translateCategoryToTags(rawCategories) {
   if (!Array.isArray(rawCategories)) return [];
   const tags = [];
@@ -334,7 +406,7 @@ function translateCategoryToTags(rawCategories) {
       tags.push('#コミック');
     } else if (lower.includes('business') || lower.includes('economics') || lower.includes('finance') || lower.includes('経済') || lower.includes('経営')) {
       tags.push('#ビジネス・経済');
-    } else if (lower.includes('fiction') || lower.includes('novel') || lower.includes('小説')) {
+    } else if (lower.includes('fiction') || lower.includes('小説')) {
       tags.push('#小説・物語');
     } else if (lower.includes('literary') || lower.includes('literature') || lower.includes('poetry') || lower.includes('文学')) {
       tags.push('#文学');
@@ -366,7 +438,6 @@ function translateCategoryToTags(rawCategories) {
   return [...new Set(tags)];
 }
 
-// NDC（日本十進分類法 000〜999）からジャンルタグに変換
 function parseNdcTags(ndcRaw) {
   if (!ndcRaw) return [];
   const m = String(ndcRaw).match(/(\d{3})/);
@@ -389,17 +460,15 @@ function parseNdcTags(ndcRaw) {
   return ndcMap[top] ? [ndcMap[top]] : [];
 }
 
-// メディア種別タグ＋自動ジャンルタグをタグ入力欄へ反映（ユーザー手入力のタグも維持）
-function applyAutoTags(code, extraTags = [], hintText = '') {
+function applyAutoTagsToInput(targetTagsEl, code, extraTags = [], hintText = '') {
   const rootTag = detectMediaTag(code, hintText);
   const videoSubTags = detectVideoFormatTags(hintText).filter((t) => t !== '#VIDEO');
-  const existingUserTags = parseTags(tagsInput.value).filter((t) => !MEDIA_ROOT_TAGS.includes(t));
+  const existingUserTags = parseTags(targetTagsEl.value).filter((t) => !MEDIA_ROOT_TAGS.includes(t));
 
   const combined = [rootTag, ...videoSubTags, ...extraTags, ...existingUserTags];
-  tagsInput.value = [...new Set(combined)].join(' ');
+  targetTagsEl.value = [...new Set(combined)].join(' ');
 }
 
-// タイトル入力時に DVD / Blu-ray 等が含まれていたら #CD -> #VIDEO へ自動昇格
 titleInput.addEventListener('blur', () => {
   const videoTags = detectVideoFormatTags(titleInput.value);
   if (videoTags.includes('#VIDEO')) {
@@ -449,7 +518,7 @@ function dateToComparableNumber(rawDate) {
 }
 
 // ==========================
-// ISBN / JAN 検索・書誌/ジャンル自動補完
+// 3段階APIから書誌・ジャンル・形態情報を取得
 // ==========================
 function setIsbnMessage(text, type = 'info') {
   isbnMessage.textContent = text;
@@ -460,6 +529,30 @@ function normalizeIsbn(raw) {
   return String(raw || '').replace(/[^0-9Xx]/g, '').toUpperCase();
 }
 
+async function fetchMergedMetadataByCode(code) {
+  const results = await Promise.allSettled([
+    fetchFromOpenBD(code),
+    fetchFromGoogleBooks(code),
+    fetchFromNDL(code)
+  ]);
+
+  const sources = results
+    .map((r) => (r.status === 'fulfilled' ? r.value : null))
+    .filter(Boolean);
+
+  if (sources.length === 0) return null;
+
+  return {
+    title: (sources.find((s) => s.title) || {}).title || '',
+    author: (sources.find((s) => s.author) || {}).author || '',
+    publisher: (sources.find((s) => s.publisher) || {}).publisher || '',
+    pubdate: formatPubdate((sources.find((s) => s.pubdate) || {}).pubdate || ''),
+    genreTags: [...new Set(sources.flatMap((s) => s.genreTags || []))],
+    formatCandidates: [...new Set(sources.flatMap((s) => s.formatCandidates || []))],
+    mediaHint: sources.map((s) => s.mediaHint || '').join(' ')
+  };
+}
+
 async function lookupBookByIsbn(rawCode) {
   const code = normalizeIsbn(rawCode);
   if (code.length !== 10 && code.length !== 13) {
@@ -468,42 +561,26 @@ async function lookupBookByIsbn(rawCode) {
   }
 
   isbnInput.value = code;
-
-  // 既存登録の重複チェック（コード一致）
   const dup = findDuplicateByCode(code);
 
-  applyAutoTags(code);
+  applyAutoTagsToInput(tagsInput, code);
   setIsbnMessage('書誌・メディア・ジャンル情報を検索中...', 'info');
   fetchIsbnBtn.disabled = true;
 
   try {
-    const results = await Promise.allSettled([
-      fetchFromOpenBD(code),
-      fetchFromGoogleBooks(code),
-      fetchFromNDL(code)
-    ]);
+    const merged = await fetchMergedMetadataByCode(code);
 
-    const sources = results
-      .map((r) => (r.status === 'fulfilled' ? r.value : null))
-      .filter(Boolean);
-
-    if (sources.length > 0) {
-      const merged = {
-        title: (sources.find((s) => s.title) || {}).title || '',
-        author: (sources.find((s) => s.author) || {}).author || '',
-        publisher: (sources.find((s) => s.publisher) || {}).publisher || '',
-        pubdate: formatPubdate((sources.find((s) => s.pubdate) || {}).pubdate || ''),
-        genreTags: [...new Set(sources.flatMap((s) => s.genreTags || []))],
-        mediaHint: sources.map((s) => s.mediaHint || '').join(' ')
-      };
-
+    if (merged) {
       if (merged.title) titleInput.value = merged.title;
       if (merged.author) document.getElementById('author').value = merged.author;
       if (merged.publisher) document.getElementById('publisher').value = merged.publisher;
       if (merged.pubdate) pubdateInput.value = merged.pubdate;
 
-      // タイトル＋メディアヒント＋ジャンルタグを統合してタグ欄を更新
-      applyAutoTags(code, merged.genreTags, merged.title + ' ' + merged.mediaHint);
+      if (merged.formatCandidates.length > 0) {
+        setCheckedFormats(createFormatChecksContainer, merged.formatCandidates, true);
+      }
+
+      applyAutoTagsToInput(tagsInput, code, merged.genreTags, merged.title + ' ' + merged.mediaHint);
 
       if (dup) {
         setIsbnMessage('⚠️ 重複注意: このコードは既に登録済みです（「' + dup.title + '」）。情報をフォームに反映しました。', 'warning');
@@ -515,7 +592,7 @@ async function lookupBookByIsbn(rawCode) {
       if (dup) {
         setIsbnMessage('⚠️ このコードは既に「' + dup.title + '」として登録済みです（外部API該当なし）。', 'warning');
       } else {
-        setIsbnMessage('該当情報が見つかりませんでした（種別タグは付与済。DVD/BDの場合はタイトル入力または #VIDEO を指定してください）。', 'error');
+        setIsbnMessage('該当情報が見つかりませんでした（種別タグは付与済）。手動で入力してください。', 'error');
       }
     }
   } catch (err) {
@@ -552,13 +629,15 @@ async function fetchFromOpenBD(isbn) {
     if (pd && pd.Date) pubdate = pd.Date;
   }
 
-  // ONIX Subject から Cコード（SubjectSchemeIdentifier: "78"）とキーワード（"20"）を抽出
   const genreTags = [];
+  const formatCandidates = [];
   const subjects = (onix.DescriptiveDetail && onix.DescriptiveDetail.Subject) || [];
   if (Array.isArray(subjects)) {
     subjects.forEach((sub) => {
       if (sub.SubjectSchemeIdentifier === '78' && sub.SubjectCode) {
-        genreTags.push(...parseCCodeTags(sub.SubjectCode));
+        const cInfo = parseCCodeInfo(sub.SubjectCode);
+        genreTags.push(...cInfo.tags);
+        formatCandidates.push(...cInfo.formats);
       }
     });
   }
@@ -572,6 +651,7 @@ async function fetchFromOpenBD(isbn) {
     publisher: publisher,
     pubdate: formatPubdate(pubdate),
     genreTags: [...new Set(genreTags)],
+    formatCandidates: [...new Set(formatCandidates)],
     mediaHint: ''
   };
 }
@@ -590,6 +670,7 @@ async function fetchFromGoogleBooks(isbn) {
     publisher: info.publisher || '',
     pubdate: formatPubdate(info.publishedDate || ''),
     genreTags: genreTags,
+    formatCandidates: [],
     mediaHint: ''
   };
 }
@@ -627,7 +708,6 @@ async function fetchFromNDL(code) {
   });
   genreTags.push(...translateCategoryToTags(subjectTexts));
 
-  // NDLのcategoryには「図書」「録音資料」「映像資料」「ビデオ」などが入る
   const mediaHint = categoryTexts.join(' ') + ' ' + subjectTexts.join(' ');
   if (categoryTexts.some((c) => /映像|ビデオ|録画/.test(c))) {
     genreTags.push('#映画・映像');
@@ -641,6 +721,7 @@ async function fetchFromNDL(code) {
     publisher: publisher,
     pubdate: formatPubdate(pubdate),
     genreTags: [...new Set(genreTags)],
+    formatCandidates: [],
     mediaHint: mediaHint
   };
 }
@@ -796,13 +877,12 @@ async function saveBooksToDrive() {
   }
 }
 
-// 新規アイテムの追加（重複防止チェック付き）
+// 新規アイテムの追加
 bookForm.onsubmit = async (e) => {
   e.preventDefault();
   const cleanCode = normalizeIsbn(isbnInput.value);
   const newTitle = titleInput.value.trim();
 
-  // 1. コード重複チェック
   const dupByCode = findDuplicateByCode(cleanCode);
   if (dupByCode) {
     const proceed = confirm(
@@ -812,7 +892,6 @@ bookForm.onsubmit = async (e) => {
     );
     if (!proceed) return;
   } else {
-    // 2. タイトル完全一致重複チェック
     const dupByTitle = findDuplicateByTitle(newTitle);
     if (dupByTitle) {
       const proceedTitle = confirm(
@@ -828,6 +907,7 @@ bookForm.onsubmit = async (e) => {
 
   try {
     const priceInput = document.getElementById('purchase-price').value;
+    const checkedFormats = getCheckedFormats(createFormatChecksContainer);
 
     let parsedTags = parseTags(tagsInput.value);
     const videoSub = detectVideoFormatTags(newTitle);
@@ -847,6 +927,7 @@ bookForm.onsubmit = async (e) => {
       author: document.getElementById('author').value,
       publisher: document.getElementById('publisher').value,
       pubdate: formatPubdate(pubdateInput.value),
+      formats: checkedFormats,
       tags: parsedTags,
       status: document.getElementById('status').value,
       ownership: document.getElementById('ownership').value,
@@ -858,6 +939,7 @@ bookForm.onsubmit = async (e) => {
 
     allBooks.unshift(newBook);
     bookForm.reset();
+    setCheckedFormats(createFormatChecksContainer, [], false);
     document.getElementById('status').value = 'done';
     document.getElementById('ownership').value = 'owned';
     isbnInput.value = '';
@@ -871,8 +953,14 @@ bookForm.onsubmit = async (e) => {
 };
 
 // ==========================
-// 編集モーダル＆削除機能
+// 編集モーダル・非破壊「再取得」・削除機能
 // ==========================
+function setEditRefetchMessage(text, type = 'muted') {
+  if (!editRefetchMessage) return;
+  editRefetchMessage.textContent = text;
+  editRefetchMessage.className = 'refetch-message ' + type;
+}
+
 window.openEditModal = (bookId) => {
   const target = allBooks.find((b) => b.id === bookId);
   if (!target) return;
@@ -890,6 +978,9 @@ window.openEditModal = (bookId) => {
   document.getElementById('edit-purchase-price').value =
     target.purchasePrice !== null && target.purchasePrice !== undefined ? target.purchasePrice : '';
   document.getElementById('edit-memo').value = target.memo || '';
+
+  setCheckedFormats(editFormatChecksContainer, getItemFormats(target), false);
+  setEditRefetchMessage('入力済み・チェック済みの項目は上書きしません。', 'muted');
 
   editModal.classList.remove('hidden');
 };
@@ -910,7 +1001,84 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// 編集モーダル内からの削除
+// 編集モーダル内「再取得」：すでに入力済み・チェック済みの項目は一切上書きしない
+refetchEditBtn.onclick = async () => {
+  const editIsbnEl = document.getElementById('edit-isbn');
+  const code = normalizeIsbn(editIsbnEl.value);
+  if (code.length !== 10 && code.length !== 13) {
+    setEditRefetchMessage('ISBN / JANコード（10桁または13桁）を入力してから再取得してください。', 'error');
+    return;
+  }
+
+  editIsbnEl.value = code;
+  refetchEditBtn.disabled = true;
+  setEditRefetchMessage('不足している情報を検索中...', 'info');
+
+  try {
+    const merged = await fetchMergedMetadataByCode(code);
+    if (!merged) {
+      setEditRefetchMessage('外部APIから追加情報が見つかりませんでした（既存入力は保持されています）。', 'warning');
+      return;
+    }
+
+    const editTitleEl = document.getElementById('edit-title');
+    const editAuthorEl = document.getElementById('edit-author');
+    const editPublisherEl = document.getElementById('edit-publisher');
+    const editPubdateEl = document.getElementById('edit-pubdate');
+    const editTagsEl = document.getElementById('edit-tags');
+
+    const filledFields = [];
+
+    // すでに値が入っている項目は絶対に上書きしない
+    if (!editTitleEl.value.trim() && merged.title) {
+      editTitleEl.value = merged.title;
+      filledFields.push('タイトル');
+    }
+    if (!editAuthorEl.value.trim() && merged.author) {
+      editAuthorEl.value = merged.author;
+      filledFields.push('著者');
+    }
+    if (!editPublisherEl.value.trim() && merged.publisher) {
+      editPublisherEl.value = merged.publisher;
+      filledFields.push('出版社');
+    }
+    if (!editPubdateEl.value.trim() && merged.pubdate) {
+      editPubdateEl.value = merged.pubdate;
+      filledFields.push('出版年月');
+    }
+
+    // 形態チェックボックス：すでにチェック済みのものは維持し、未チェックの候補のみ追加
+    const beforeFormats = getCheckedFormats(editFormatChecksContainer);
+    if (merged.formatCandidates.length > 0) {
+      setCheckedFormats(editFormatChecksContainer, merged.formatCandidates, true);
+    }
+    const afterFormats = getCheckedFormats(editFormatChecksContainer);
+    if (afterFormats.length > beforeFormats.length) {
+      filledFields.push('形態チェック');
+    }
+
+    // タグ：既存タグを保持しつつ、不足している種別/ジャンルタグを追記
+    const beforeTags = parseTags(editTagsEl.value);
+    const hintCombined = (editTitleEl.value || merged.title) + ' ' + merged.mediaHint;
+    applyAutoTagsToInput(editTagsEl, code, merged.genreTags, hintCombined);
+    const afterTags = parseTags(editTagsEl.value);
+    if (afterTags.length > beforeTags.length) {
+      filledFields.push('タグ');
+    }
+
+    if (filledFields.length > 0) {
+      setEditRefetchMessage('補完完了（既存入力は維持）: ' + filledFields.join('・') + ' を反映しました。', 'success');
+    } else {
+      setEditRefetchMessage('補完すべき空欄はありませんでした（既存の入力・チェックをそのまま維持しました）。', 'info');
+    }
+  } catch (err) {
+    console.error(err);
+    setEditRefetchMessage('再取得中に通信エラーが発生しました。', 'error');
+  } finally {
+    refetchEditBtn.disabled = false;
+  }
+};
+
 modalDeleteBtn.onclick = async () => {
   const bookId = document.getElementById('edit-id').value;
   const target = allBooks.find((b) => b.id === bookId);
@@ -942,6 +1110,8 @@ editForm.onsubmit = async (e) => {
   try {
     const editTitle = document.getElementById('edit-title').value.trim();
     const priceInput = document.getElementById('edit-purchase-price').value;
+    const checkedFormats = getCheckedFormats(editFormatChecksContainer);
+
     const parsedTags = parseTags(document.getElementById('edit-tags').value);
     if (!parsedTags.some((t) => MEDIA_ROOT_TAGS.includes(t))) {
       parsedTags.unshift(detectMediaTag(cleanCode, editTitle));
@@ -952,6 +1122,7 @@ editForm.onsubmit = async (e) => {
     target.publisher = document.getElementById('edit-publisher').value;
     target.pubdate = formatPubdate(document.getElementById('edit-pubdate').value);
     target.isbn = cleanCode;
+    target.formats = checkedFormats;
     target.tags = parsedTags;
     target.status = document.getElementById('edit-status').value;
     target.ownership = document.getElementById('edit-ownership').value;
@@ -968,7 +1139,6 @@ editForm.onsubmit = async (e) => {
   }
 };
 
-// 単体削除
 window.deleteBook = async (bookId) => {
   const target = allBooks.find((b) => b.id === bookId);
   const name = target ? '「' + target.title + '」' : 'このアイテム';
@@ -1027,12 +1197,10 @@ deleteSelectedBtn.onclick = async () => {
   await saveBooksToDrive();
 };
 
-// 既存データの重複検出＆一括クリーンアップ（古い方を残す or 新しい方を残す：ここでは先に登録したデータを優先しつつ最新のものを残す）
 cleanDuplicatesBtn.onclick = async () => {
   const seenCodes = new Map();
   const duplicateIds = [];
 
-  // 登録日時の古い順から走査し、後から重複登録された同一ISBN/JANコードを検出
   const chronological = allBooks.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
   chronological.forEach((item) => {
@@ -1073,7 +1241,6 @@ cleanDuplicatesBtn.onclick = async () => {
   alert(duplicateIds.length + ' 件の重複データを削除しました。');
 };
 
-// タグクリック絞り込み
 window.filterByTag = (tag) => {
   if (MEDIA_ROOT_TAGS.includes(tag)) {
     setActiveMediaTag(tag);
@@ -1203,6 +1370,7 @@ function renderBooks() {
   const filtered = allBooks.filter((b) => {
     const ownership = b.ownership || 'owned';
     const bookTags = getItemTags(b);
+    const bookFormats = getItemFormats(b);
 
     if (activeMediaTag !== 'all' && !bookTags.includes(activeMediaTag)) {
       return false;
@@ -1216,7 +1384,8 @@ function renderBooks() {
       (b.pubdate && b.pubdate.toLowerCase().includes(keyword)) ||
       (b.isbn && b.isbn.toLowerCase().includes(keyword)) ||
       (b.memo && b.memo.toLowerCase().includes(keyword)) ||
-      bookTags.some((t) => t.toLowerCase().includes(keyword));
+      bookTags.some((t) => t.toLowerCase().includes(keyword)) ||
+      bookFormats.some((f) => f.toLowerCase().includes(keyword));
 
     const matchStatus = statusFilter === 'all' || b.status === statusFilter;
     const matchOwnership = ownershipFilter === 'all' || ownership === ownershipFilter;
@@ -1251,6 +1420,7 @@ function renderBooks() {
   bookList.innerHTML = pagedItems.map((book) => {
     const ownership = book.ownership || 'owned';
     const bookTags = getItemTags(book);
+    const bookFormats = getItemFormats(book);
     const isChecked = selectedIds.has(book.id);
 
     const metaItems = ['著者/制作: ' + escapeHtml(book.author || '不明')];
@@ -1261,6 +1431,10 @@ function renderBooks() {
       metaItems.push('価格: ¥' + Number(book.purchasePrice).toLocaleString());
     }
     if (book.isbn) metaItems.push('コード: ' + escapeHtml(book.isbn));
+
+    const formatBadgesHtml = bookFormats.map((fmt) => {
+      return '<span class="badge format-badge">' + escapeHtml(fmt) + '</span>';
+    }).join('');
 
     const tagsHtml = bookTags.map((tag) => {
       let cls = 'tag-genre';
@@ -1284,6 +1458,7 @@ function renderBooks() {
           '<div class="badge-row">' +
             '<span class="badge status-' + book.status + '">' + (statusLabels[book.status] || '読了') + '</span>' +
             '<span class="badge ownership-' + ownership + '">' + ownershipLabels[ownership] + '</span>' +
+            formatBadgesHtml +
           '</div>' +
           '<strong class="book-title">' + escapeHtml(book.title) + '</strong>' +
           '<div class="book-meta">' + metaItems.join(' | ') + '</div>' +
@@ -1336,4 +1511,4 @@ sortOrder.onchange = () => {
   currentPage = 1;
   renderBooks();
 };
-// --- END OF app.js (v1.4.0) ---
+// --- END OF app.js (v1.4.1) ---

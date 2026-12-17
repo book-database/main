@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>My Bookshelf - Googleドライブ連携 蔵書・メディア管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.4.0">
+  <link rel="stylesheet" href="./style.css?v=1.4.1">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <!-- バーコード読み取りライブラリ -->
   <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
@@ -99,6 +99,13 @@
               <input type="number" id="purchase-price" min="0" step="1" placeholder="例: 2640">
             </div>
           </div>
+
+          <!-- 6項目の形態・利用区分チェックボックス（登録用） -->
+          <div class="form-group format-checklist-box">
+            <span class="format-checklist-label">形態・利用区分（単行本・ノベルズ・文庫は自動補完対応）</span>
+            <div id="create-format-checks" class="format-checks-grid"></div>
+          </div>
+
           <div class="form-group">
             <label for="memo">メモ</label>
             <textarea id="memo" rows="2" placeholder="感想・メモ・保管場所など"></textarea>
@@ -117,7 +124,7 @@
 
       <!-- フィルター・検索・並び替え -->
       <div class="filter-bar">
-        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・出版年月・#タグ・コード・メモで検索...">
+        <input type="text" id="search-input" placeholder="タイトル・著者・出版社・形態・#タグ・コード・メモで検索...">
         <select id="filter-status" class="filter-select" aria-label="読書ステータス絞り込み">
           <option value="all">状態: すべて</option>
           <option value="unread">未読・未視聴</option>
@@ -171,6 +178,13 @@
         <h3 id="edit-modal-title">アイテムを編集</h3>
         <button type="button" id="close-edit-btn" class="secondary modal-close-btn">✕ 閉じる</button>
       </div>
+
+      <!-- 編集時の非破壊「再取得」バー -->
+      <div class="refetch-bar">
+        <button type="button" id="refetch-edit-btn" class="secondary small-btn">🔄 コードから再取得（空欄のみ補完）</button>
+        <span id="edit-refetch-message" class="refetch-message">入力済み・チェック済みの項目は上書きしません。</span>
+      </div>
+
       <form id="edit-form">
         <input type="hidden" id="edit-id">
         <div class="form-grid">
@@ -202,7 +216,7 @@
             <label for="edit-status">読書 / 視聴ステータス</label>
             <select id="edit-status">
               <option value="unread">未読・未視聴</option>
-              <option value="reading">読書中・視聴中</option>
+              <option value="reading">読書・視聴中</option>
               <option value="done">読了・視聴済</option>
             </select>
           </div>
@@ -222,6 +236,13 @@
             <input type="number" id="edit-purchase-price" min="0" step="1">
           </div>
         </div>
+
+        <!-- 6項目の形態・利用区分チェックボックス（編集用） -->
+        <div class="form-group format-checklist-box">
+          <span class="format-checklist-label">形態・利用区分</span>
+          <div id="edit-format-checks" class="format-checks-grid"></div>
+        </div>
+
         <div class="form-group">
           <label for="edit-memo">メモ</label>
           <textarea id="edit-memo" rows="3"></textarea>
@@ -238,7 +259,7 @@
   </div>
 
   <!-- バージョン表示 -->
-  <div class="app-version">v1.4.0</div>
+  <div class="app-version">v1.4.1</div>
 
   <!-- app.js が404や構文エラーで動かなかった場合を検知する診断スクリプト -->
   <script>
@@ -253,7 +274,7 @@
     });
   </script>
   <script
-    src="./app.js?v=1.4.0"
+    src="./app.js?v=1.4.1"
     onerror="document.getElementById('boot-status').style.color='#ef4444'; document.getElementById('boot-status').style.fontWeight='bold'; document.getElementById('boot-status').textContent='⚠️ app.js が見つかりません（ファイル名の大文字小文字や配置場所を確認してください）';"
   ></script>
 </body>
